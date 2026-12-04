@@ -115,6 +115,7 @@ public sealed class AdminService : IDisposable
         RegisterPrivileges();
         jailService = new JailService(api, Audit);
         jailService.Start();
+        disguiseService = new DisguiseService(api, this);
         RegisterCommands();
         api.Event.PlayerJoin += OnPlayerJoin;
         api.Event.PlayerNowPlaying += OnPlayerNowPlaying;
@@ -1491,8 +1492,8 @@ public sealed class AdminService : IDisposable
             player.WorldData.CurrentGameMode = previous.GameMode;
             player.WorldData.FreeMove = previous.FreeMove;
             player.WorldData.NoClip = previous.NoClip;
-            player.BroadcastPlayerData(false);
             ghostStates.Remove(player.PlayerUID);
+            player.BroadcastPlayerData(false);
             BroadcastGhostVisibility(player, false);
             PacketGuardTrustedState.Mark(player, "admin-ghost-exit", 2500, PacketGuardTrustScope.All);
             Audit(player.PlayerName, "ghost-off", player.PlayerUID, player.PlayerName, $"Restored {previous.GameMode} mode", source);
@@ -2031,6 +2032,10 @@ public sealed class AdminService : IDisposable
         api.Permissions.RegisterPrivilege(PrivJail, "Set the jail cell and jail/release players", true);
     }
 
+    private DisguiseService? disguiseService;
+    public DisguiseService Disguise => disguiseService ??= new DisguiseService(api, this);
+    internal AdminGhostState? GetGhostState(string playerUid) => ghostStates.GetValueOrDefault(playerUid);
+
     private void RegisterCommands() => new AdminCommands(api, this, reports, playerCommands, getAutomatedRestarts).Register();
 
     private void OnPlayerJoin(IServerPlayer player)
@@ -2079,6 +2084,7 @@ public sealed class AdminService : IDisposable
     private void OnPlayerDisconnect(IServerPlayer player)
     {
         CaptureOfflineInventory(player, "disconnect-capture");
+        disguiseService?.OnPlayerDisconnect(player);
         RestoreGhostOnDisconnect(player);
         RemoveOnlinePlayer(player);
         lock (gate) activity.Remove(player.PlayerUID);
@@ -2736,7 +2742,7 @@ public sealed class AdminService : IDisposable
     private static AdminNoteRecord CloneNote(AdminNoteRecord x) => new() { Id=x.Id, UnixMilliseconds=x.UnixMilliseconds, Author=x.Author, Text=x.Text, Removed=x.Removed };
     private static AdminAuditRecord CloneAudit(AdminAuditRecord x) => new() { Id=x.Id, UnixMilliseconds=x.UnixMilliseconds, Actor=x.Actor, Action=x.Action, TargetUid=x.TargetUid, TargetName=x.TargetName, Detail=x.Detail, Source=x.Source };
 
-    private sealed class AdminGhostState
+    internal sealed class AdminGhostState
     {
         public EnumGameMode GameMode;
         public bool FreeMove;
@@ -2757,6 +2763,7 @@ public sealed class AdminService : IDisposable
         if (disposed) return;
         OnGameWorldSave();
         disposed = true;
+        try { disguiseService?.Dispose(); } catch { }
         SaveState();
         api.Event.PlayerJoin -= OnPlayerJoin;
         api.Event.PlayerNowPlaying -= OnPlayerNowPlaying;

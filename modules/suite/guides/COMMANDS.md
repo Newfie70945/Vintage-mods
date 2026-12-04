@@ -584,3 +584,25 @@ Vintage Story provides the underlying one-time character-selection permission:
 ```
 
 Server Essentials Player Management uses this mechanism for its **Allow Character Selection Once** action. Online players are updated/synchronized directly; offline known players use the server-console player command path. The player then runs `.charsel` client-side.
+
+## /disguise (admin)
+
+Use `/nse disguise` if another mod owns the root command.
+
+`/disguise <entity> [visible]` turns you into an entity, `/disguise off` removes it, `/disguise list [part of a name]`
+searches the registered entity types. Needs the `nse.player.manage` privilege.
+
+Vintage Story cannot change another player's model from the server, so the disguise is a real entity that follows your
+position and facing every 50 ms while you are hidden in ghost mode (spectator, so you cannot interact while disguised).
+`visible` keeps you un-hidden, which shows both your own model and the entity. The entity is removed when you use
+`/disguise off`, disconnect, or the server stops, and any left behind after a crash are removed when their chunks load.
+Names can be partial (`chicken-hen`); an ambiguous name lists the matches instead of guessing. Every use is audit-logged.
+
+While you move, the disguise plays `idle`, `walk` or `run` to match your speed (entities without those animations simply
+stay still). Other players cannot hit, mount or use the disguise. If some online players run a client without
+ghost-hide support, `/disguise` tells you how many may still see your real model next to it.
+
+The disguise always stands level (your head tilt is not copied onto the body). At most 4 disguises can be active at once, and each admin can change theirs once every 2 seconds.
+
+Limits: environmental damage can still affect the entity, and a hostile type may try to act until its AI is removed (the
+Suite removes it where the game allows). Treat this as an admin tool, not a security boundary.
