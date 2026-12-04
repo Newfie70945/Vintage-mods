@@ -7,7 +7,7 @@ namespace BlockLogger.WebDashboard;
 
 public sealed partial class WebDashboardService
 {
-    private static readonly string[] RecordingBools = ["Enabled","LogBlockBreak","LogBlockPlace","LogBlockUse","LogContainerAccess","LogContainerItemChanges","LogContainerSnapshots","SnapshotOnSlotChange","LogEntityInteract","LogEntitySpawn","LogEntityDeath","LogEntityDespawn","AggregateEntitySpawnDespawn","AdaptiveEntityAggregation"];
+    private static readonly string[] RecordingBools = ["Enabled","LogBlockBreak","LogBlockPlace","LogBlockUse","LogContainerAccess","LogContainerItemChanges","LogContainerSnapshots","SnapshotOnSlotChange","CompressContainerSnapshots","LogEntityInteract","LogEntitySpawn","LogEntityDeath","LogEntityDespawn","AggregateEntitySpawnDespawn","AdaptiveEntityAggregation"];
     private static readonly string[] RecordingInts = ["FlushIntervalMs","MaxQueuedEvents","EmergencyOverflowCapacity","SnapshotDebounceMs","MaxTrackedContainerSessions","EntityAggregateWindowMs","BulkEntityPositionSampleIntervalMs","DefaultRadius","DefaultDisplayCount"];
     private object BlockLoggerRecordingSnapshot()
     {

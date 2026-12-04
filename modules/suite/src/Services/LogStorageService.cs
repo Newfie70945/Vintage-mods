@@ -32,6 +32,7 @@ public sealed class LogStorageService : IDisposable
         TaskCompletionSource<List<ContainerSnapshotRecord>> Completion);
 
     private readonly ICoreServerAPI api;
+    private readonly Func<bool>? compressContainerSnapshots;
     private readonly string dbPath;
     private readonly string eventLogDir;
     private readonly string snapshotLogDir;
@@ -125,9 +126,11 @@ public sealed class LogStorageService : IDisposable
         bool autoMigrateLegacyLogs = false,
         int autoBackupIntervalHours = 72,
         int backupRetentionCount = 2,
-        bool fullIntegrityCheckOnStartup = false)
+        bool fullIntegrityCheckOnStartup = false,
+        Func<bool>? compressContainerSnapshots = null)
     {
         this.api = api;
+        this.compressContainerSnapshots = compressContainerSnapshots;
         this.maxQueue = Math.Max(100, maxQueue);
         this.emergencyOverflowCapacity = Math.Max(1000, emergencyOverflowCapacity);
         this.flushIntervalMs = Math.Clamp(flushIntervalMs, 100, 5000);
@@ -750,9 +753,7 @@ public sealed class LogStorageService : IDisposable
                 snapshots.Parameters.AddWithValue("$to",toUtc.Ticks);
                 using(var reader=snapshots.ExecuteReader()) while(reader.Read()) {
                     token.ThrowIfCancellationRequested();
-                    if(reader.IsDBNull(16) || Newtonsoft.Json.Linq.JToken.Parse(reader.GetString(16)).Type != Newtonsoft.Json.Linq.JTokenType.Array)
-                        throw new InvalidDataException("Historical inventory snapshot JSON is invalid; no recovery was planned.");
-                    var row=ReadSnapshot(reader); row.StorageId=reader.GetInt64(17); result.Snapshots.Add(row); }
+                    var row=ReadSnapshot(reader, requireValidSlots: true); row.StorageId=reader.GetInt64(17); result.Snapshots.Add(row); }
                 if(result.Snapshots.Count>50000) throw new InvalidOperationException("Recovery snapshot history exceeds 50,000 rows; shorten the time window.");
                 transaction.Commit();
                 return result;
@@ -2190,7 +2191,7 @@ VALUES
         cmd.Parameters.Add("$slotCount", SqliteType.Integer);
         cmd.Parameters.Add("$nonEmpty", SqliteType.Integer);
         cmd.Parameters.Add("$total", SqliteType.Integer);
-        cmd.Parameters.Add("$slots", SqliteType.Text);
+        cmd.Parameters.Add(new SqliteParameter { ParameterName = "$slots" });
         cmd.Prepare();
         return cmd;
     }
@@ -2220,7 +2221,7 @@ VALUES
         cmd.Transaction = null;
     }
 
-    private static void InsertMixedWriterBatchPrepared(
+    private void InsertMixedWriterBatchPrepared(
         SqliteConnection conn,
         SqliteCommand eventCmd,
         SqliteCommand aggregateCmd,
@@ -2417,7 +2418,7 @@ VALUES
         cmd.Transaction = null;
     }
 
-    private static void InsertSnapshotsPrepared(SqliteConnection conn, SqliteCommand cmd, List<ContainerSnapshotRecord> records)
+    private void InsertSnapshotsPrepared(SqliteConnection conn, SqliteCommand cmd, List<ContainerSnapshotRecord> records)
     {
         using var tx = conn.BeginTransaction();
         cmd.Transaction = tx;
@@ -2447,7 +2448,7 @@ VALUES
         cmd.Parameters["$meta"].Value = JsonConvert.SerializeObject(r.Meta);
     }
 
-    private static void SetSnapshotParameters(SqliteCommand cmd, ContainerSnapshotRecord r)
+    private void SetSnapshotParameters(SqliteCommand cmd, ContainerSnapshotRecord r)
     {
         cmd.Parameters["$ticks"].Value = r.TimestampUtc.Ticks;
         cmd.Parameters["$utc"].Value = string.Empty;
@@ -2466,7 +2467,8 @@ VALUES
         cmd.Parameters["$slotCount"].Value = r.SlotCount;
         cmd.Parameters["$nonEmpty"].Value = r.NonEmptySlotCount;
         cmd.Parameters["$total"].Value = r.TotalItemCount;
-        cmd.Parameters["$slots"].Value = JsonConvert.SerializeObject(r.Slots);
+        cmd.Parameters["$slots"].Value = SnapshotPayloadCodec.Encode(JsonConvert.SerializeObject(r.Slots),
+            compressContainerSnapshots?.Invoke() == true);
     }
 
     private void MigrateLegacyJsonlSafe(CancellationToken token)
@@ -2601,7 +2603,7 @@ VALUES
         InsertEventsPrepared(conn, cmd, records);
     }
 
-    private static void InsertSnapshotsUsingConnection(SqliteConnection conn, List<ContainerSnapshotRecord> records)
+    private void InsertSnapshotsUsingConnection(SqliteConnection conn, List<ContainerSnapshotRecord> records)
     {
         using var cmd = CreatePreparedSnapshotInsert(conn);
         InsertSnapshotsPrepared(conn, cmd, records);
@@ -2659,7 +2661,7 @@ VALUES
         return r;
     }
 
-    private static ContainerSnapshotRecord ReadSnapshot(SqliteDataReader reader)
+    private static ContainerSnapshotRecord ReadSnapshot(SqliteDataReader reader, bool requireValidSlots = false)
     {
         var r = new ContainerSnapshotRecord
         {
@@ -2680,10 +2682,17 @@ VALUES
             NonEmptySlotCount = reader.GetInt32(14),
             TotalItemCount = reader.GetInt32(15)
         };
-        if (!reader.IsDBNull(16))
+        try
         {
-            try { r.Slots = JsonConvert.DeserializeObject<List<ContainerSnapshotSlot>>(reader.GetString(16)) ?? new(); }
-            catch { }
+            if (!reader.IsDBNull(16))
+                r.Slots = JsonConvert.DeserializeObject<List<ContainerSnapshotSlot>>(SnapshotPayloadCodec.Read(reader, 16))
+                    ?? throw new InvalidDataException("Historical inventory snapshot has no slot array.");
+            else if (requireValidSlots)
+                throw new InvalidDataException("Historical inventory snapshot has no slot array.");
+        }
+        catch (Exception error) when (!requireValidSlots && error is JsonException or InvalidDataException)
+        {
+            // History can still display the snapshot header. Recovery must reject unreadable contents.
         }
         return r;
     }
