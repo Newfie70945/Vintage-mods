@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using BlockLogger.Services;
@@ -66,7 +65,7 @@ public static class DisguiseRules
 /// Admin-only disguise. Vintage Story cannot re-skin another player's model from the server, so the disguise is a real
 /// entity that follows the admin's position and facing every few ticks while the admin is hidden (suite ghost mode).
 /// Consequences, by design: the admin is in spectator mode while disguised, and the entity is a normal world entity
-/// (it can be hit, and it is removed again on disguise-off, disconnect, shutdown and the next start after a crash).
+/// (it is removed on disguise-off, disconnect, shutdown, or when its saved chunk loads after a crash).
 /// </summary>
 public sealed class DisguiseService : IDisposable
 {
@@ -78,6 +77,7 @@ public sealed class DisguiseService : IDisposable
     private readonly object gate = new();
     private readonly Dictionary<string, State> states = new(StringComparer.OrdinalIgnoreCase);
     private long tickListener = -1;
+    private readonly long straySweep;
     private bool disposed;
     private readonly Dictionary<string, long> lastChangeAt = new(StringComparer.OrdinalIgnoreCase);
 
@@ -85,7 +85,7 @@ public sealed class DisguiseService : IDisposable
     {
         public string EntityCode = "";
         public long EntityId;
-        public bool HiddenByDisguise;
+        public AdminService.AdminGhostState? OwnedGhost;
         public int Respawns;
         public double LastX, LastZ;
         public long LastAtMs;
@@ -97,43 +97,22 @@ public sealed class DisguiseService : IDisposable
     {
         this.api = api;
         this.admin = admin;
-        api.Event.OnEntitySpawn += OnEntitySpawn;
+        api.Event.OnEntityLoaded += OnEntityLoaded;
         api.Event.OnPlayerInteractEntity += OnPlayerInteractEntity;
         // Entities saved with the world after a crash are removed once the world is running.
-        api.Event.RegisterCallback(_ => RemoveStrayDisguises(), 20_000);
+        straySweep = api.Event.RegisterCallback(_ => RemoveStrayDisguises(), 20_000);
     }
 
-    public bool IsDisguised(string playerUid)
-    {
-        lock (gate) return states.ContainsKey(playerUid);
-    }
+    public List<string> RegisteredCodes() => api.World.EntityTypes
+        .Select(type => type.Code?.ToString())
+        .OfType<string>()
+        .Where(code => code.Length > 0 && code.Length <= MaximumNameLength)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
 
-    public string Describe(string playerUid)
+    public string Enable(IServerPlayer player, string input, bool hidePlayer, out bool success)
     {
-        lock (gate) return states.TryGetValue(playerUid, out State? s) ? s.EntityCode : "";
-    }
-
-    /// <summary>Registered entity codes, read by name so a changed API surface degrades to "no list" rather than a crash.</summary>
-    public List<string> RegisteredCodes()
-    {
-        var codes = new List<string>();
-        try
-        {
-            var types = api.World.GetType().GetProperty("EntityTypes")?.GetValue(api.World) as IEnumerable;
-            if (types == null) return codes;
-            foreach (object? type in types)
-            {
-                object? code = type?.GetType().GetProperty("Code")?.GetValue(type) ?? type?.GetType().GetField("Code")?.GetValue(type);
-                string text = code?.ToString() ?? "";
-                if (text.Length > 0 && text.Length <= MaximumNameLength) codes.Add(text);
-            }
-        }
-        catch (Exception ex) { api.Logger.Debug("[ServerEssentials/Disguise] entity type list unavailable: {0}", ex.Message); }
-        return codes.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
-
-    public string Enable(IServerPlayer player, string input, bool hidePlayer)
-    {
+        success = false;
         if (disposed || player?.Entity == null || string.IsNullOrWhiteSpace(player.PlayerUID))
             return "Disguise is unavailable for this player.";
 
@@ -163,39 +142,75 @@ public sealed class DisguiseService : IDisposable
             if (code.Length == 0 || DisguiseRules.IsForbidden(code)) return "That is not a valid entity code. Example: /disguise game:chicken-hen";
         }
 
-        if (!EntityPositionResolver.TryGetPose(player.Entity, out double x, out double y, out double z, out int dimension, out float yaw, out float pitch))
+        if (!EntityPositionResolver.TryGetPose(player.Entity, out double x, out double y, out double z, out int dimension, out float yaw, out _))
             return "Your position could not be read, so the disguise was not created.";
 
-        // Spawn the new entity first. If that fails the current disguise (and ghost state) stay exactly as they were, and
-        // the follow tick never sees a moment where the old entity is gone but the new one is not yet tracked.
-        // Pitch is the admin's head tilt. On a mob it would tilt the whole body, so the disguise always stands level.
-        Entity? entity = Spawn(code, x, y, z, yaw, 0f, player.PlayerUID, out string error);
+        Entity? entity = Spawn(code, x, y, z, dimension, yaw, player.PlayerUID, out string error);
         if (entity == null) return error;
 
-        long oldEntityId = 0;
-        bool wasHidden = false;
-        lock (gate)
-            if (states.TryGetValue(player.PlayerUID, out State? previous)) { wasHidden = previous.HiddenByDisguise; oldEntityId = previous.EntityId; }
-
-        bool hidden = wasHidden;
-        if (hidePlayer && !admin.IsGhosted(player.PlayerUID))
+        State? previous;
+        lock (gate) states.TryGetValue(player.PlayerUID, out previous);
+        var originalGhost = admin.GetGhostState(player.PlayerUID);
+        var ownedGhost = ReferenceEquals(previous?.OwnedGhost, originalGhost) ? originalGhost : null;
+        try
         {
-            // Reuses suite ghost mode: spectator, free move, and the client-side hide when supported.
-            admin.ToggleGhost(player, "disguise");
-            hidden = true;
+            EnsureTickListener();
+            if (hidePlayer && originalGhost == null)
+            {
+                string message = admin.ToggleGhost(player, "disguise");
+                ownedGhost = admin.GetGhostState(player.PlayerUID);
+                if (ownedGhost == null)
+                {
+                    RemoveEntity(entity.EntityId);
+                    StopTickListenerIfIdle();
+                    return message + " Use /disguise <entity> visible to show both models.";
+                }
+            }
+            else if (!hidePlayer && ownedGhost != null)
+            {
+                if (!RestoreOwnedGhost(player, ownedGhost))
+                {
+                    RemoveEntity(entity.EntityId);
+                    return "Ghost mode could not be restored. The existing disguise is still active.";
+                }
+                ownedGhost = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            RemoveEntity(entity.EntityId);
+            if (originalGhost == null) RestoreOwnedGhost(player, admin.GetGhostState(player.PlayerUID));
+            StopTickListenerIfIdle();
+            api.Logger.Warning("[ServerEssentials/Disguise] could not update ghost mode: {0}", ex.Message);
+            return "The disguise could not be enabled. See the server log.";
         }
 
         lock (gate)
         {
-            states[player.PlayerUID] = new State { EntityCode = code, EntityId = entity.EntityId, HiddenByDisguise = hidden };
+            states[player.PlayerUID] = new State { EntityCode = code, EntityId = entity.EntityId, OwnedGhost = ownedGhost };
             lastChangeAt[player.PlayerUID] = now;
         }
-        RemoveEntity(oldEntityId); // after the swap: the follow tick now tracks the new entity only
-        EnsureTickListener();
+        if (previous != null) RemoveEntity(previous.EntityId);
+        success = true;
         admin.Audit(player.PlayerName, "disguise-on", player.PlayerUID, player.PlayerName, "Disguised as " + code, "ingame");
-        string note = hidden ? DescribeHideSupport(player) : "";
-        return $"You are disguised as {code}." + (hidden ? " You are hidden in ghost mode (spectator), so you cannot interact until you use /disguise off." : "") +
-               note + " The entity follows your position; other players cannot hit or use it. Use /disguise off to remove it.";
+        bool ghosted = admin.GetGhostState(player.PlayerUID) != null;
+        string note = ghosted ? DescribeHideSupport(player) : "";
+        return $"You are disguised as {code}." + (ghosted ? " Ghost mode is active, so you cannot interact." : "") +
+               note + " The entity follows your position. Use /disguise off to remove it.";
+    }
+
+    private bool RestoreOwnedGhost(IServerPlayer player, AdminService.AdminGhostState? ownedGhost)
+    {
+        if (ownedGhost == null || !ReferenceEquals(admin.GetGhostState(player.PlayerUID), ownedGhost)) return false;
+        try
+        {
+            admin.ToggleGhost(player, "disguise");
+        }
+        catch (Exception ex)
+        {
+            api.Logger.Warning("[ServerEssentials/Disguise] restoring ghost mode: {0}", ex.Message);
+        }
+        return !ReferenceEquals(admin.GetGhostState(player.PlayerUID), ownedGhost);
     }
 
     /// <summary>
@@ -217,16 +232,9 @@ public sealed class DisguiseService : IDisposable
     public string Disable(IServerPlayer player, string source = "ingame")
     {
         if (player == null) return "Disguise is unavailable.";
-        bool had;
-        bool restoreGhost = false;
-        lock (gate)
-        {
-            had = states.TryGetValue(player.PlayerUID, out State? state);
-            restoreGhost = had && state!.HiddenByDisguise;
-        }
-        if (!had) return "You are not disguised.";
-        RemoveEntityFor(player.PlayerUID, keepState: false);
-        if (restoreGhost && admin.IsGhosted(player.PlayerUID)) admin.ToggleGhost(player, "disguise");
+        State? state = RemoveEntityFor(player.PlayerUID);
+        if (state == null) return "You are not disguised.";
+        bool restoreGhost = RestoreOwnedGhost(player, state.OwnedGhost);
         admin.Audit(player.PlayerName, "disguise-off", player.PlayerUID, player.PlayerName, "Disguise removed", source);
         return "Disguise removed." + (restoreGhost ? " Your previous game mode was restored." : "");
     }
@@ -235,19 +243,25 @@ public sealed class DisguiseService : IDisposable
     {
         if (player == null) return;
         // AdminService restores ghost state itself on disconnect; here only the entity needs to go.
-        RemoveEntityFor(player.PlayerUID, keepState: false);
+        RemoveEntityFor(player.PlayerUID);
         lock (gate) lastChangeAt.Remove(player.PlayerUID);
     }
 
-    private Entity? Spawn(string code, double x, double y, double z, float yaw, float pitch, string ownerUid, out string error)
+    private Entity? Spawn(string code, double x, double y, double z, int dimension, float yaw, string ownerUid, out string error)
     {
         error = "";
+        Entity? entity = null;
         try
         {
             EntityProperties? props = api.World.GetEntityType(new AssetLocation(code));
             if (props == null) { error = "That entity type is not registered: " + code; return null; }
-            Entity entity = api.World.ClassRegistry.CreateEntity(props);
-            if (!EntityPositionResolver.TrySetPose(entity, x, y, z, yaw, pitch)) { error = "The entity could not be positioned."; return null; }
+            entity = api.World.ClassRegistry.CreateEntity(props);
+            if (entity is not EntityAgent || entity is EntityPlayer)
+            {
+                error = "Choose a creature entity for your disguise.";
+                return null;
+            }
+            SetSpawnPose(entity, x, y, z, dimension, yaw);
             entity.WatchedAttributes.SetBool(DisguiseRules.Marker, true);
             entity.WatchedAttributes.SetString(DisguiseRules.OwnerKey, ownerUid);
             api.World.SpawnEntity(entity);
@@ -256,45 +270,48 @@ public sealed class DisguiseService : IDisposable
         }
         catch (Exception ex)
         {
+            if (entity != null) RemoveEntity(entity.EntityId);
             api.Logger.Warning("[ServerEssentials/Disguise] could not spawn {0}: {1}: {2}", code, ex.GetType().Name, ex.Message);
             error = "The disguise could not be created (" + ex.GetType().Name + "). See the server log.";
             return null;
         }
     }
 
-    /// <summary>
-    /// The follow tick resets the pose every 50 ms, which already pins the entity. Where the game exposes the AI
-    /// behaviors, also remove them so a disguise cannot wander, flee or attack between ticks. Optional and by name.
-    /// </summary>
-    private void StopWandering(Entity entity)
+    private static void SetSpawnPose(Entity entity, double x, double y, double z, int dimension, float yaw)
     {
-        try
-        {
-            object? sided = entity.GetType().GetProperty("SidedProperties")?.GetValue(entity);
-            var behaviors = sided?.GetType().GetField("Behaviors")?.GetValue(sided) as IList;
-            var remove = entity.GetType().GetMethod("RemoveBehavior");
-            if (behaviors == null || remove == null) return;
-            foreach (object? behavior in behaviors.Cast<object?>().ToArray())
-            {
-                string name = behavior?.GetType().GetMethod("PropertyName")?.Invoke(behavior, null) as string ?? "";
-                if (name.Contains("taskai", StringComparison.OrdinalIgnoreCase) || name.Contains("pathfind", StringComparison.OrdinalIgnoreCase) ||
-                    name.Contains("aggro", StringComparison.OrdinalIgnoreCase) || name.Contains("emotionstate", StringComparison.OrdinalIgnoreCase))
-                    remove.Invoke(entity, new[] { behavior });
-            }
-        }
-        catch (Exception ex) { api.Logger.Debug("[ServerEssentials/Disguise] AI behaviors left in place: {0}", ex.Message); }
+        entity.Pos.Dimension = dimension;
+        SetPose(entity, x, y, z, yaw);
     }
 
-    private void RemoveEntityFor(string uid, bool keepState)
+    private static void SetPose(Entity entity, double x, double y, double z, float yaw)
     {
-        long entityId = 0;
-        lock (gate)
+        var pos = entity.Pos;
+        pos.SetPos(x, y, z);
+        pos.Yaw = yaw;
+        pos.Pitch = 0;
+        pos.Motion.Set(0, 0, 0);
+    }
+
+    private static void StopWandering(Entity entity)
+    {
+        foreach (var behavior in entity.SidedProperties.Behaviors.ToArray())
         {
-            if (states.TryGetValue(uid, out State? state)) entityId = state.EntityId;
-            if (!keepState) states.Remove(uid);
+            string name = behavior.PropertyName();
+            if (name.Contains("taskai", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("pathfind", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("aggro", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("emotionstate", StringComparison.OrdinalIgnoreCase))
+                entity.RemoveBehavior(behavior);
         }
-        RemoveEntity(entityId);
-        if (!keepState) StopTickListenerIfIdle();
+    }
+
+    private State? RemoveEntityFor(string uid)
+    {
+        State? state;
+        lock (gate) states.Remove(uid, out state);
+        if (state != null) RemoveEntity(state.EntityId);
+        StopTickListenerIfIdle();
+        return state;
     }
 
     private void RemoveEntity(long entityId)
@@ -302,7 +319,8 @@ public sealed class DisguiseService : IDisposable
         if (entityId == 0) return;
         try
         {
-            if (api.World.LoadedEntities.TryGetValue(entityId, out Entity? entity) && entity != null)
+            if (api.World.LoadedEntities.TryGetValue(entityId, out Entity? entity) && entity != null &&
+                entity.WatchedAttributes.GetBool(DisguiseRules.Marker, false))
                 entity.Die(EnumDespawnReason.Removed);
         }
         catch (Exception ex) { api.Logger.Debug("[ServerEssentials/Disguise] removing entity {0}: {1}", entityId, ex.Message); }
@@ -340,11 +358,26 @@ public sealed class DisguiseService : IDisposable
                 if (!current) continue;
                 IServerPlayer? owner = api.World.AllOnlinePlayers.OfType<IServerPlayer>()
                     .FirstOrDefault(p => string.Equals(p.PlayerUID, pair.Key, StringComparison.OrdinalIgnoreCase));
-                if (owner?.Entity == null) { RemoveEntityFor(pair.Key, keepState: false); continue; }
-                if (!EntityPositionResolver.TryGetPose(owner.Entity, out double x, out double y, out double z, out _, out float yaw, out float pitch)) continue;
+                if (owner?.Entity == null) { RemoveEntityFor(pair.Key); continue; }
+                if (!EntityPositionResolver.TryGetPose(owner.Entity, out double x, out double y, out double z, out int dimension, out float yaw, out _)) continue;
 
                 Entity? disguise = null;
                 if (api.World.LoadedEntities.TryGetValue(pair.Value.EntityId, out Entity? found) && found != null && found.Alive) disguise = found;
+                if (disguise != null && disguise.Pos.Dimension != dimension)
+                {
+                    // Recreate in the destination dimension so the server registers it in the correct chunk.
+                    Entity? replacement = Spawn(pair.Value.EntityCode, x, y, z, dimension, yaw, owner.PlayerUID, out _);
+                    if (replacement == null)
+                    {
+                        Disable(owner, "auto");
+                        continue;
+                    }
+                    pair.Value.EntityId = replacement.EntityId;
+                    RemoveEntity(disguise.EntityId);
+                    disguise = replacement;
+                    pair.Value.HasLast = false;
+                    pair.Value.Animation = "";
+                }
                 if (disguise == null)
                 {
                     // Killed or unloaded. Bring it back, but stop after a few failures instead of looping forever.
@@ -355,12 +388,12 @@ public sealed class DisguiseService : IDisposable
                         continue;
                     }
                     pair.Value.Respawns++;
-                    disguise = Spawn(pair.Value.EntityCode, x, y, z, yaw, 0f, owner.PlayerUID, out _);
+                    disguise = Spawn(pair.Value.EntityCode, x, y, z, dimension, yaw, owner.PlayerUID, out _);
                     if (disguise == null) continue;
                     pair.Value.EntityId = disguise.EntityId;
                     pair.Value.Animation = ""; // a new entity has no animation running yet
                 }
-                EntityPositionResolver.TrySetPose(disguise, x, y, z, yaw, 0f);
+                SetPose(disguise, x, y, z, yaw);
                 MatchAnimation(disguise, pair.Value, x, z);
             }
             catch (Exception ex) { api.Logger.Debug("[ServerEssentials/Disguise] follow tick: {0}", ex.Message); }
@@ -407,18 +440,21 @@ public sealed class DisguiseService : IDisposable
         catch { }
     }
 
-    private void OnEntitySpawn(Entity entity)
+    private void OnEntityLoaded(Entity entity)
     {
-        try
-        {
-            if (entity == null || !entity.WatchedAttributes.GetBool(DisguiseRules.Marker, false)) return;
-            string owner = entity.WatchedAttributes.GetString(DisguiseRules.OwnerKey, "");
-            lock (gate)
-                if (owner.Length > 0 && states.TryGetValue(owner, out State? state) && state.EntityId == entity.EntityId) return;
-            // A marked entity nobody owns (saved with the world, or its owner left) must not stay.
-            api.Event.RegisterCallback(_ => RemoveEntity(entity.EntityId), 500);
-        }
-        catch { }
+        if (disposed || !entity.WatchedAttributes.GetBool(DisguiseRules.Marker, false)) return;
+        api.Event.RegisterCallback(_ => RemoveIfStray(entity), 500);
+    }
+
+    private void RemoveIfStray(Entity entity)
+    {
+        if (disposed || !entity.WatchedAttributes.GetBool(DisguiseRules.Marker, false)) return;
+        string owner = entity.WatchedAttributes.GetString(DisguiseRules.OwnerKey, "");
+        lock (gate)
+            if (states.TryGetValue(owner, out State? state) && state.EntityId == entity.EntityId) return;
+
+        if (api.World.LoadedEntities.TryGetValue(entity.EntityId, out Entity? loaded) && ReferenceEquals(entity, loaded))
+            RemoveEntity(entity.EntityId);
     }
 
     private void RemoveStrayDisguises()
@@ -426,11 +462,8 @@ public sealed class DisguiseService : IDisposable
         if (disposed) return;
         try
         {
-            HashSet<long> owned;
-            lock (gate) owned = new HashSet<long>(states.Values.Select(s => s.EntityId));
             foreach (Entity entity in api.World.LoadedEntities.Values.ToArray())
-                if (entity != null && !owned.Contains(entity.EntityId) && entity.WatchedAttributes.GetBool(DisguiseRules.Marker, false))
-                    entity.Die(EnumDespawnReason.Removed);
+                RemoveIfStray(entity);
         }
         catch (Exception ex) { api.Logger.Debug("[ServerEssentials/Disguise] stray sweep: {0}", ex.Message); }
     }
@@ -439,15 +472,21 @@ public sealed class DisguiseService : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        try { api.Event.OnEntitySpawn -= OnEntitySpawn; } catch { }
+        try { api.Event.OnEntityLoaded -= OnEntityLoaded; } catch { }
         try { api.Event.OnPlayerInteractEntity -= OnPlayerInteractEntity; } catch { }
-        long[] ids;
+        try { api.Event.UnregisterCallback(straySweep); } catch { }
+        KeyValuePair<string, State>[] active;
         lock (gate)
         {
-            ids = states.Values.Select(s => s.EntityId).ToArray();
+            active = states.ToArray();
             states.Clear();
             if (tickListener >= 0) { try { api.Event.UnregisterGameTickListener(tickListener); } catch { } tickListener = -1; }
         }
-        foreach (long id in ids) RemoveEntity(id);
+        foreach (var entry in active)
+        {
+            RemoveEntity(entry.Value.EntityId);
+            if (api.World.PlayerByUid(entry.Key) is IServerPlayer player)
+                RestoreOwnedGhost(player, entry.Value.OwnedGhost);
+        }
     }
 }

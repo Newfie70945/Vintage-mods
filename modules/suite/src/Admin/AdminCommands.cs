@@ -368,6 +368,7 @@ public sealed class AdminCommands
             case "heal": Require(player,groupId,AdminService.PrivManage,()=>SimpleTarget(player,groupId,args,"heal")); break;
             case "feed": Require(player,groupId,AdminService.PrivManage,()=>SimpleTarget(player,groupId,args,"feed")); break;
             case "revive": Require(player,groupId,AdminService.PrivManage,()=>SimpleTarget(player,groupId,args,"revive")); break;
+            case "disguise": Require(player,groupId,AdminService.PrivManage,()=>Disguise(player,groupId,args)); break;
             case "ghost": Require(player,groupId,AdminService.PrivManage,()=>ReplyAction(player,groupId,"ghost",admin.ToggleGhost(player,"ingame"))); break;
             case "seen": Require(player,groupId,AdminService.PrivView,()=>Seen(player,groupId,args)); break;
             case "playtime": Require(player,groupId,AdminService.PrivView,()=>Playtime(player,groupId,args)); break;
@@ -757,7 +758,7 @@ public sealed class AdminCommands
 
     private void SendHelp(IServerPlayer p,int g)
     {
-        Reply(p,g,"/nse spawn | /nse msg <player> <message> | /nse r <message> | /nse starterkit | /nse back | /nse home [name] | /nse sethome [name] | /nse delhome [name] | /nse homes | /nse t2p <player> | /nse t2m <player> | /nse tpaccept | /nse rtp | /nse warp <name> | /nse warps | /nse warpinfo <name> | report <issue> | reports [open|investigating|resolved|all] | player <name> | warn/warnings/unwarn | mute/unmute | tempban/unban | freeze/unfreeze | goto/bring/sendback | smite <player> [reason] | setjail | jail <player> <duration> [reason] | unjail <player> | jailinfo <player> | ghost | invsee/... | seen/playtime/afk/afkinfo/online | laghere | cleanup | maintenance | shutdown/restart | restarttime | autorestart status|on|off|reload|skip | undo",true);
+        Reply(p,g,"/nse spawn | /nse msg <player> <message> | /nse r <message> | /nse starterkit | /nse back | /nse home [name] | /nse sethome [name] | /nse delhome [name] | /nse homes | /nse t2p <player> | /nse t2m <player> | /nse tpaccept | /nse rtp | /nse warp <name> | /nse warps | /nse warpinfo <name> | report <issue> | reports [open|investigating|resolved|all] | player <name> | warn/warnings/unwarn | mute/unmute | tempban/unban | freeze/unfreeze | goto/bring/sendback | smite <player> [reason] | setjail | jail <player> <duration> [reason] | unjail <player> | jailinfo <player> | ghost | disguise | invsee/... | seen/playtime/afk/afkinfo/online | laghere | cleanup | maintenance | shutdown/restart | restarttime | autorestart status|on|off|reload|skip | undo",true);
     }
 
     private static string FormatSeconds(long seconds)
@@ -789,8 +790,13 @@ public sealed class AdminCommands
             return;
         }
         string option = (args.PopWord() ?? "").Trim().ToLowerInvariant();
-        string message = service.Enable(player, first, hidePlayer: !(option is "visible" or "show"));
-        Reply(player, groupId, message, service.IsDisguised(player.PlayerUID));
+        if (option is not ("" or "visible" or "show"))
+        {
+            Reply(player, groupId, "Use /disguise <entity> [visible].", false);
+            return;
+        }
+        string message = service.Enable(player, first, hidePlayer: option.Length == 0, out bool success);
+        Reply(player, groupId, message, success);
     }
 
     private static void ReplyAction(IServerPlayer p, int g, string action, string message)

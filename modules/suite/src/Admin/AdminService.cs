@@ -1492,8 +1492,8 @@ public sealed class AdminService : IDisposable
             player.WorldData.CurrentGameMode = previous.GameMode;
             player.WorldData.FreeMove = previous.FreeMove;
             player.WorldData.NoClip = previous.NoClip;
-            player.BroadcastPlayerData(false);
             ghostStates.Remove(player.PlayerUID);
+            player.BroadcastPlayerData(false);
             BroadcastGhostVisibility(player, false);
             PacketGuardTrustedState.Mark(player, "admin-ghost-exit", 2500, PacketGuardTrustScope.All);
             Audit(player.PlayerName, "ghost-off", player.PlayerUID, player.PlayerName, $"Restored {previous.GameMode} mode", source);
@@ -2034,7 +2034,7 @@ public sealed class AdminService : IDisposable
 
     private DisguiseService? disguiseService;
     public DisguiseService Disguise => disguiseService ??= new DisguiseService(api, this);
-    public bool IsGhosted(string playerUid) => !string.IsNullOrWhiteSpace(playerUid) && ghostStates.ContainsKey(playerUid);
+    internal AdminGhostState? GetGhostState(string playerUid) => ghostStates.GetValueOrDefault(playerUid);
 
     private void RegisterCommands() => new AdminCommands(api, this, reports, playerCommands, getAutomatedRestarts).Register();
 
@@ -2742,7 +2742,7 @@ public sealed class AdminService : IDisposable
     private static AdminNoteRecord CloneNote(AdminNoteRecord x) => new() { Id=x.Id, UnixMilliseconds=x.UnixMilliseconds, Author=x.Author, Text=x.Text, Removed=x.Removed };
     private static AdminAuditRecord CloneAudit(AdminAuditRecord x) => new() { Id=x.Id, UnixMilliseconds=x.UnixMilliseconds, Actor=x.Actor, Action=x.Action, TargetUid=x.TargetUid, TargetName=x.TargetName, Detail=x.Detail, Source=x.Source };
 
-    private sealed class AdminGhostState
+    internal sealed class AdminGhostState
     {
         public EnumGameMode GameMode;
         public bool FreeMove;
