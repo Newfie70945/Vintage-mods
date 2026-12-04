@@ -749,6 +749,8 @@ internal sealed partial class WebMapTerrainExporter
                     status.WorldReadMilliseconds += loadSw.ElapsedMilliseconds;
                     processed++;
                     LogConsoleTileHeartbeat(tile, processed, status);
+                    // Keep forced live loads and column renders from chaining in one burst.
+                    await Task.Delay(25, cancellationToken).ConfigureAwait(false);
                 }
             }
 
