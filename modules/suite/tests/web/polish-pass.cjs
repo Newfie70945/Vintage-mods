@@ -5,7 +5,7 @@ const html=require('./embedded_page.cjs')();
  try{
   const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],reads=[],writes=[];
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
-  const row={code:'default',name:'Survivor',description:'',privilegeLevel:0,colorHex:'#FFFFFF',nameColorHex:'',defaultGameMode:'Survival',homeLimit:null,landClaimAllowance:100,landClaimMaxAreas:3,claimMinX:5,claimMinY:5,claimMinZ:5,privileges:['chat'],policies:{},autoGrant:false,assignedPlayers:1,isDefault:true};
+  const row={code:'default',name:'Survivor',description:'',privilegeLevel:0,colorHex:'#FFFFFF',nameColorHex:'',defaultGameMode:'Survival',homeLimit:4,landClaimAllowance:100,landClaimMaxAreas:3,claimMinX:5,claimMinY:5,claimMinZ:5,privileges:['chat'],policies:{warp:{allowed:false,cooldownSeconds:60}},autoGrant:false,assignedPlayers:1,isDefault:true};
   const policy={name:'Survivor',homeLimit:2,homeSource:'Global default',claimAreas:3,privileges:['chat'],deniedPrivileges:[],commands:[{command:'home',allowed:true,cooldownSeconds:30,source:'Command default'}]};
   const roles={available:true,policiesAvailable:true,colorsAvailable:true,useRoleNameColors:false,revision:'first',globalHomeLimit:2,knownPrivileges:['chat'],gameModes:['Survival'],defaultCooldowns:{},roles:[row]};
   await page.route('**/*',async route=>{
@@ -14,7 +14,12 @@ const html=require('./embedded_page.cjs')();
    let data={};if(req.method()==='POST')writes.push({path,data:req.postDataJSON()});else reads.push(path+url.search);
    if(path==='/api/session')data={authenticated:false};
    if(path==='/api/operations/diagnostics'){await new Promise(r=>setTimeout(r,80));data={capturedAt:Date.now(),webPanel:{entries:4,capacity:128,keys:[{key:'live',ageMs:50}]},admin:{snapshotHeaders:96,loadedPayloads:1,sampledBytes:4096},antiCheat:{modDbEntries:3,modDbEstimatedBytes:512},logger:{pendingEvents:2},oreShield:{pendingVeinJobs:1,oldestVeinJobAgeMs:250},note:'Measured counters; not whole-heap attribution.'};}
-   if(path==='/api/roles')data=roles;
+   if(path==='/api/roles'){
+    if(req.method()==='POST'){
+     const body=req.postDataJSON();
+     data={success:true,message:'Role saved.',snapshot:{...roles,revision:'second',roles:[row,{...body.role,assignedPlayers:0}]}};
+    }else data=roles;
+   }
    if(path==='/api/roles/players')data={total:1,players:[{playerUid:'alice',playerName:'Alice',roleCode:'default',online:false}]};
    if(path==='/api/roles/preview')data={success:true,affectedPlayers:1,effective:policy};
    if(path==='/api/roles/effective')data={available:true,playerName:'Alice',effective:policy};
@@ -43,7 +48,40 @@ const html=require('./embedded_page.cjs')();
   await page.click('[data-ui-tab="player:investigation"]');await page.click('#investigationLoad');await page.waitForFunction(()=>investigationData?.player?.name==='Bob');assert.match(await page.textContent('#investigationBody'),/Recorded risk changes/);
   await page.click('#investigationBlocks');await page.waitForFunction(()=>document.querySelector('#investigationBlockRows').textContent.includes('game:stone'));
   for(const width of [390,320]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'Investigation fits mobile');}
+  await page.setViewportSize({width:1440,height:1000});
+  await page.evaluate(()=>setSection('roles',false));
+  await page.press('#roleTemplatePrivileges','Space');
+  await page.press('#roleTemplateTravel','Space');
+  await page.click('#roleCopyTemplate');
+  assert.equal(await page.inputValue('#roleCode'),'');
+  assert.equal(await page.inputValue('#roleHomeLimit'),'');
+  assert.equal(await page.inputValue('#rolePolicy_warp'),'inherit');
+  assert.equal(await page.locator('[data-role-privilege][value="chat"]').isChecked(),false);
+  await page.click('#roleDiscard');
+  await page.press('#roleTemplatePrivileges','Space');
+  await page.press('#roleTemplateTravel','Space');
+  await page.click('#roleCopyTemplate');
+  assert.equal(await page.inputValue('#roleName'),'Survivor Copy');
+  assert.equal(await page.inputValue('#roleHomeLimit'),'4');
+  assert.equal(await page.inputValue('#rolePolicy_warp'),'deny');
+  assert.equal(await page.inputValue('#roleCooldown_warp'),'60');
+  assert.equal(await page.locator('[data-role-privilege][value="chat"]').isChecked(),true);
+  assert.equal(writes.filter(x=>x.path==='/api/roles').length,0,'Copy starts a local draft');
+  await page.fill('#roleCode','traveler');
+  await page.fill('#roleName','Traveler');
+  await page.selectOption('#rolePolicy_warp','allow');
+  await page.click('#roleSave');
+  await page.waitForFunction(()=>roleSelected==='traveler'&&!roleBusy);
+  const [savedRole]=writes.filter(x=>x.path==='/api/roles').map(x=>x.data);
+  assert.equal(savedRole.action,'create');
+  assert.equal(savedRole.role.code,'traveler');
+  assert.equal(savedRole.role.homeLimit,4);
+  assert.deepEqual(savedRole.role.privileges,['chat']);
+  assert.deepEqual(savedRole.role.policies.warp,{allowed:true,cooldownSeconds:60});
+  await page.click('[data-role-select="default"]');
+  assert.equal(await page.inputValue('#rolePolicy_warp'),'deny','Saving the copy leaves the source untouched');
   await page.evaluate(()=>{currentSessionRole='ReadOnly';setSection('roles',false);renderRolePlayers();roleSync();});
+  assert.equal(await page.locator('#roleCopyTemplate').isDisabled(),true);
   assert.equal(await page.locator('#roleBatchPreview').isDisabled(),true);assert.equal(await page.locator('[data-role-batch-uid="alice"]').isDisabled(),true);
   assert.deepEqual(errors,[]);console.log('PASS: bounded diagnostic capture, draft/bulk previews, on-demand investigations, stale-player response rejection, mobile layouts and read-only controls.');
  }finally{await browser.close();}
