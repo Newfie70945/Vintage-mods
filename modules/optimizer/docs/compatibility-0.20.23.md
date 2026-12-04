@@ -1,6 +1,6 @@
-# NOS 0.20.23-preview and Suite 1.2.57
+# NOS 0.20.23-preview and Suite 1.2.56
 
-The paired Suite DLL has SHA-256 `77b835b412f733226e396bbff9a31b8fe930ddd1d88d88523030c232a2837836`.
+The paired Suite 1.2.56 admin-tools DLL has SHA-256 `4f222ce8b64262296d12c2773a6c4adf78f5631a27a50e022ceea90d5816ba23`.
 Optimizer recognizes that DLL for the audited OreShield prefix on the native
 bulk block-update method. It still checks the exact target, Harmony owner,
 patch kind and handler. Independently rebuilt Suite DLLs may have a different

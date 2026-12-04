@@ -1,6 +1,6 @@
 # Newfie's Server Optimizer 0.20.23 preview
 
-0.20.23 adds exact-binary compatibility for the paired Suite 1.2.57 build. This is the repository preview line.
+0.20.23 adds exact-binary compatibility for the paired Suite 1.2.56 build. This is the repository preview line.
 
 0.20.22 extends audited OreShield compatibility to Suite 1.2.56. [Compatibility notes](docs/compatibility-0.20.22.md). Optimization defaults are unchanged.
 

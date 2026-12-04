@@ -4,7 +4,7 @@ Author source for Newfie's Server Essentials Suite and companion modules, mainta
 
 | Module | Version | Source |
 | --- | --- | --- |
-| Server Essentials Suite | 1.2.57 | [modules/suite](modules/suite) |
+| Server Essentials Suite | 1.2.56 | [modules/suite](modules/suite) |
 | Community MOTD | 2.1.8 | [modules/motd](modules/motd) |
 | AntiCheat Client / Client Integrity | 1.1.29 | [modules/anticheat-client](modules/anticheat-client) |
 | ChatGuard | 2.1.6 | [modules/chatguard](modules/chatguard) |
@@ -12,7 +12,7 @@ Author source for Newfie's Server Essentials Suite and companion modules, mainta
 | Player List | 1.1.3 | [modules/player-list](modules/player-list) |
 | Server Optimizer | 0.20.23-preview | [modules/optimizer](modules/optimizer) |
 
-Suite 1.2.57 adds the admin `/disguise` command and editable role templates. The Optimizer version above is the repository preview. ModDB also lists the separately built [Optimizer 1.1.12](https://mods.vintagestory.at/show/mod/12973).
+Suite 1.2.56 adds the admin `/disguise` command and editable role templates. The Optimizer version above is the repository preview. ModDB also lists the separately built [Optimizer 1.1.12](https://mods.vintagestory.at/show/mod/12973).
 
 Shared storage helpers live in [modules/shared](modules/shared). The Suite includes its integrated administration, anti-cheat, roles, player commands, logging, webpanel, map and diagnostics code.
 
@@ -74,7 +74,7 @@ Install **both inner mod ZIPs** from the paired download into the game server's 
 
 Build the pair with `python tools/build.py --module suite --with-optimizer` after setting VINTAGE_STORY and installing the documented .NET SDK. NOS remains independently disableable and works without the Suite; the Suite reports when the matching NOS bridge is unavailable.
 
-Current Suite build: **1.2.57 · ms11-admin-tools1**. [Server protection guide](modules/suite/guides/SERVER-PROTECTION.md). [Loaded-build and exploration update guide](modules/suite/guides/LIVE-TERRAIN-UPDATES.md). See [NOS controls and validation](docs/VALIDATION-NOS-DISTANCE-1.2.48.md), [memory/performance validation](docs/VALIDATION-MEMORY-PERF-1.2.48.md), [timeline and web validation](docs/VALIDATION-TIMELINE-WEB-1.2.48.md) and [incident attribution validation](docs/VALIDATION-INCIDENT-EVIDENCE-1.2.46.md) for measured GC pauses, matching tick profiles and evidence limits.
+Current Suite build: **1.2.56 · ms11-admin-tools1**. [Server protection guide](modules/suite/guides/SERVER-PROTECTION.md). [Loaded-build and exploration update guide](modules/suite/guides/LIVE-TERRAIN-UPDATES.md). See [NOS controls and validation](docs/VALIDATION-NOS-DISTANCE-1.2.48.md), [memory/performance validation](docs/VALIDATION-MEMORY-PERF-1.2.48.md), [timeline and web validation](docs/VALIDATION-TIMELINE-WEB-1.2.48.md) and [incident attribution validation](docs/VALIDATION-INCIDENT-EVIDENCE-1.2.46.md) for measured GC pauses, matching tick profiles and evidence limits.
 
 NOS 0.10.0 adds independent, opt-in distant AI/wander/stationary repulsion scheduling, waypoint candidate-node pooling and missing-attribute resync suppression. Configure these in Suite → Optimizations and review the [validation and limits](modules/optimizer/docs/performance-0.10.0.md).
 

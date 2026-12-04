@@ -1,6 +1,6 @@
 # Current release changes
 
-## Server Essentials Suite 1.2.57
+## Server Essentials Suite 1.2.56 · ms11-admin-tools1
 
 - Add the admin `/disguise` command with ownership-aware cleanup, dimension-aware followers, and ghost-mode restoration.
 - Add **Copy as Template** to WebPanel Role Config. A new editable role can start with the source role’s persistent privileges, teleport policies and home limit.
