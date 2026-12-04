@@ -7,6 +7,15 @@ internal static class WebDashboardRoles {
 <div class="infoBox">These are Vintage Story player roles. WebPanel account access is managed under Web Dashboard. Home limits, teleport policies and chat name colors share the same settings as their original pages.</div>
 <div class="roleWorkspace perfSection"><div class="card"><p id="roleListCount" class="small" role="status"></p><div id="roleList" class="roleList"></div></div><form id="roleEditor" class="card" hidden>
 <div class="cardHeader"><h3 id="roleHeading">Role</h3><span id="roleDraftState" class="small" role="status" aria-live="polite"></span></div>
+<fieldset id="roleTemplateOptions" class="compactNote" hidden>
+<legend>Copy as template</legend>
+<div class="row" style="flex-wrap:wrap">
+<label class="toggleLine"><input id="roleTemplatePrivileges" type="checkbox" checked> Copy privileges</label>
+<label class="toggleLine"><input id="roleTemplateTravel" type="checkbox" checked> Copy teleport policies and home limit</label>
+<button id="roleCopyTemplate" type="button" disabled>Copy as Template</button>
+</div>
+<p class="small">Starts a new draft from this role’s saved settings. You can edit the copy before saving.</p>
+</fieldset>
 <div class="grid2">
 <label class="field">Role code<input id="roleCode" required maxlength="64"></label><label class="field">Display name<input id="roleName" required maxlength="80"></label>
 <label class="field">Description<textarea id="roleDescription" maxlength="500"></textarea></label>
@@ -58,11 +67,12 @@ function roleCapture(){
  if(hadDraft!==roleDrafts.has(roleSelected))renderRoleList();
  roleSync();
 }
-function roleSync(){document.querySelectorAll('[data-role-select]').forEach(e=>e.disabled=roleBusy);$('roleSearch').disabled=roleBusy;const blocked=!roleCanWrite();document.querySelectorAll('#roleEditor input,#roleEditor textarea,#roleEditor select,#roleEditor button').forEach(e=>e.disabled=blocked);$('roleCode').disabled=blocked||roleSelected!=='__new';$('roleDelete').disabled=blocked||roleSelected==='__new'||!!rolesData?.roles.find(r=>r.code===roleSelected)?.isDefault;$('roleSave').disabled=blocked||!roleDrafts.has(roleSelected);$('roleDiscard').disabled=roleBusy||!roleDrafts.has(roleSelected);$('roleNew').disabled=blocked;$('rolesReload').disabled=roleBusy;for(const cmd of ROLE_COMMANDS){$(`roleCooldown_${cmd}`).disabled=blocked||!rolesData.policiesAvailable||$(`rolePolicy_${cmd}`).value==='inherit';$(`rolePolicy_${cmd}`).disabled=blocked||!rolesData.policiesAvailable;}$('roleHomeLimit').disabled=blocked||!rolesData.policiesAvailable;$('roleNameColor').disabled=blocked||!rolesData.colorsAvailable;$('roleUseColors').disabled=blocked||!rolesData.colorsAvailable;}
+function roleSync(){document.querySelectorAll('[data-role-select]').forEach(e=>e.disabled=roleBusy);$('roleSearch').disabled=roleBusy;const blocked=!roleCanWrite();document.querySelectorAll('#roleEditor input,#roleEditor textarea,#roleEditor select,#roleEditor button').forEach(e=>e.disabled=blocked);$('roleCode').disabled=blocked||roleSelected!=='__new';$('roleDelete').disabled=blocked||roleSelected==='__new'||!!rolesData?.roles.find(r=>r.code===roleSelected)?.isDefault;$('roleSave').disabled=blocked||!roleDrafts.has(roleSelected);$('roleDiscard').disabled=roleBusy||!roleDrafts.has(roleSelected);$('roleNew').disabled=blocked;$('roleCopyTemplate').disabled=blocked||$('roleTemplateOptions').hidden;$('roleTemplateTravel').disabled=blocked||!rolesData.policiesAvailable;$('rolesReload').disabled=roleBusy;for(const cmd of ROLE_COMMANDS){$(`roleCooldown_${cmd}`).disabled=blocked||!rolesData.policiesAvailable||$(`rolePolicy_${cmd}`).value==='inherit';$(`rolePolicy_${cmd}`).disabled=blocked||!rolesData.policiesAvailable;}$('roleHomeLimit').disabled=blocked||!rolesData.policiesAvailable;$('roleNameColor').disabled=blocked||!rolesData.colorsAvailable;$('roleUseColors').disabled=blocked||!rolesData.colorsAvailable;}
 function renderRoleList(){const q=$('roleSearch').value.toLowerCase().trim();const all=rolesData?.roles||[],rows=all.filter(r=>[r.code,r.name,r.description].join(' ').toLowerCase().includes(q));$('roleListCount').textContent=`${rows.length} of ${all.length} roles${roleDrafts.size?` · ${roleDrafts.size} unsaved draft${roleDrafts.size===1?'':'s'}`:''}`;$('roleList').innerHTML=(roleDrafts.has('__new')?`<button type="button" data-role-select="__new" class="${roleSelected==='__new'?'primary':''}" ${roleBusy?'disabled':''}><b>New Role</b><span>Unsaved draft</span></button>`:'')+rows.map(r=>`<button type="button" data-role-select="${esc(r.code)}" class="${roleSelected===r.code?'primary':''}" ${roleBusy?'disabled':''}><b>${esc(r.name)}</b><span>${esc(r.code)} · ${r.assignedPlayers} players${r.isDefault?' · Default':''}${roleDrafts.has(r.code)?' · Unsaved draft':''}</span></button>`).join('');if(!$('roleList').innerHTML)$('roleList').innerHTML='<p class="small">No matching roles.</p>';document.querySelectorAll('[data-role-select]').forEach(b=>b.onclick=()=>{if(roleBusy)return;roleSelected=b.dataset.roleSelect;renderRoleEditor();renderRoleList();});}
 function renderRoleEditor(){
  $('rolePreviewResult').hidden=true;
  const saved=rolesData?.roles.find(r=>r.code===roleSelected);const draft=roleDrafts.get(roleSelected);const row=draft?.row||saved;
+ $('roleTemplateOptions').hidden=!saved;
  $('roleEditor').hidden=!row;if(!row)return;
  $('roleHeading').textContent=roleSelected==='__new'?'New Role':row.name;$('roleDraftState').textContent=draft?'Unsaved draft':'Saved definition';
  for(const [key,id] of Object.entries(roleFields))$(id).value=row[key]??'';
@@ -100,9 +110,39 @@ async function findRolePlayers(){
  }catch(e){$('rolePlayerCount').textContent='Search failed';toast(e.message,'error');}
  finally{rolePlayersLoading=false;if(rolePlayersReload){rolePlayersReload=false;await findRolePlayers();}}
 }
-$('roleSearch').oninput=renderRoleList;$('rolesReload').onclick=()=>loadRoles(true);$('roleNew').onclick=()=>{if(!roleCanWrite())return;roleSelected='__new';roleDrafts.set(roleSelected,{revision:rolesData.revision,useColors:rolesData.useRoleNameColors,row:{code:'',name:'',description:'',privilegeLevel:0,colorHex:'#FFFFFF',nameColorHex:'',defaultGameMode:'Survival',homeLimit:null,landClaimAllowance:0,landClaimMaxAreas:0,claimMinX:5,claimMinY:5,claimMinZ:5,privileges:[],policies:{}}});renderRoleEditor();renderRoleList();};
+function startNewRole(row){
+ if(!roleCanWrite())return;
+ if(roleDrafts.has('__new')&&!confirm('Replace the unsaved new-role draft?'))return;
+ roleSelected='__new';
+ roleDrafts.set(roleSelected,{revision:rolesData.revision,useColors:rolesData.useRoleNameColors,row});
+ renderRoleEditor();
+ renderRoleList();
+ $('roleCode').focus();
+}
+function copyRoleTemplate(){
+ if(!roleCanWrite())return;
+ const source=rolesData.roles.find(row=>row.code===roleSelected);
+ if(!source)return;
+ const privileges=$('roleTemplatePrivileges').checked;
+ const travel=rolesData.policiesAvailable&&$('roleTemplateTravel').checked;
+ const row=Object.fromEntries(Object.keys(roleFields).map(key=>[key,source[key]]));
+ row.code='';
+ row.name=(source.name||source.code).slice(0,75)+' Copy';
+ row.autoGrant=privileges&&source.autoGrant;
+ row.privileges=privileges?[...source.privileges]:[];
+ row.homeLimit=travel?source.homeLimit:null;
+ row.policies=Object.fromEntries(ROLE_COMMANDS.map(command=>{
+  const policy=travel?source.policies?.[command]:null;
+  return [command,policy?{...policy}:null];
+ }));
+ startNewRole(row);
+}
+$('roleSearch').oninput=renderRoleList;
+$('rolesReload').onclick=()=>loadRoles(true);
+$('roleNew').onclick=()=>startNewRole({code:'',name:'',description:'',privilegeLevel:0,colorHex:'#FFFFFF',nameColorHex:'',defaultGameMode:'Survival',homeLimit:null,landClaimAllowance:0,landClaimMaxAreas:0,claimMinX:5,claimMinY:5,claimMinZ:5,privileges:[],policies:{}});
+$('roleCopyTemplate').onclick=copyRoleTemplate;
 $('roleEditor').onsubmit=e=>{e.preventDefault();saveRole('save');};$('roleDelete').onclick=()=>saveRole('delete');$('roleDiscard').onclick=()=>{if(roleBusy||!confirm('Discard this role draft?'))return;roleDrafts.delete(roleSelected);if(roleSelected==='__new')roleSelected=rolesData.roles[0]?.code||'';renderRoleEditor();renderRoleList();};
-$('roleEditor').addEventListener('input',e=>{if(e.target.id==='rolePrivilegeSearch')return;roleCapture();});$('roleEditor').addEventListener('change',e=>{if(e.target.id==='rolePrivilegeSearch')return;roleCapture();roleSync();});$('rolePrivilegeSearch').oninput=filterRolePrivileges;$('rolePlayerFind').onclick=findRolePlayers;$('rolePlayerTargetSearch').oninput=renderRoleTargets;$('rolePlayerSearch').onkeydown=e=>{if(e.key==='Enter')findRolePlayers();};
+$('roleEditor').addEventListener('input',e=>{if(e.target.id==='rolePrivilegeSearch'||e.target.closest('#roleTemplateOptions'))return;roleCapture();});$('roleEditor').addEventListener('change',e=>{if(e.target.id==='rolePrivilegeSearch'||e.target.closest('#roleTemplateOptions'))return;roleCapture();roleSync();});$('rolePrivilegeSearch').oninput=filterRolePrivileges;$('rolePlayerFind').onclick=findRolePlayers;$('rolePlayerTargetSearch').oninput=renderRoleTargets;$('rolePlayerSearch').onkeydown=e=>{if(e.key==='Enter')findRolePlayers();};
 window.addEventListener('beforeunload',e=>{if(roleDrafts.size){e.preventDefault();e.returnValue='';}});
 
 """;
