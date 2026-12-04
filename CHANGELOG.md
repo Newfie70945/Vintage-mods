@@ -1,5 +1,11 @@
 # Current release changes
 
+## Server Essentials Suite 1.2.57
+
+- Add the admin `/disguise` command with ownership-aware cleanup, dimension-aware followers, and ghost-mode restoration.
+- Add **Copy as Template** to WebPanel Role Config. A new editable role can start with the source role’s persistent privileges, teleport policies and home limit.
+- Pair with repository Optimizer 0.20.23-preview for exact-binary OreShield compatibility.
+
 ## Server Essentials Suite 1.2.48
 
 - Optimization UI2 / NOS 0.16.1: search and expand settings groups, review pending edits, reject invalid numeric drafts before applying, add execution cards and clearer state badges. Improve native collision bounds-cache hits while preserving miss/fallback behavior; new bounds-helper conflict guard. No preset, save policy or scheduling changes.

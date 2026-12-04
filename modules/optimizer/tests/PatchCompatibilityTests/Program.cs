@@ -45,7 +45,25 @@ static class Checks {
   string root=Environment.GetEnvironmentVariable("NOS_COMPAT_FIXTURES")??"",arl=args.FirstOrDefault()??"3.2.0";var cases=Cases(root,arl);
   foreach(var c in cases){Patch(c,Fake(c));try{using var e=new EngineOptimizations(Api().Api,Config());Check(e.Modules().Single(x=>x.Name==c.Module).Status=="conflict","owner spoof must not authorize "+c.Module);}finally{new Harmony(c.Owner).UnpatchAll(c.Owner);}}
   foreach(var c in cases){Patch(c,SpoofHandler(c));try{using var e=new EngineOptimizations(Api().Api,Config());Check(e.Modules().Single(x=>x.Name==c.Module).Status=="conflict","matching owner/type/handler without audited binary must not authorize "+c.Module);}finally{new Harmony(c.Owner).UnpatchAll(c.Owner);}}
-  if(root.Length==0){Console.WriteLine($"PASS {checks} compatibility owner-spoof checks. Real published-mod checks require NOS_COMPAT_FIXTURES and NSS_COMPAT_SUITE_DIR.");return;}
+  if(root.Length==0)
+  {
+   if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NSS_COMPAT_SUITE_DIR")))
+   {
+    var suite = cases.Single(c => c.Module == "blockUpdateListReuse");
+    var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(suite.File));
+    var handler = AccessTools.Method(assembly.GetType(suite.Type, true), suite.Handler);
+    Patch(suite, handler);
+    try
+    {
+     using var optimizer = new EngineOptimizations(Api().Api, Config());
+     Active(optimizer, new[] { suite });
+     Console.WriteLine("PASS paired Suite OreShield patch activation.");
+    }
+    finally { new Harmony(suite.Owner).UnpatchAll(suite.Owner); }
+   }
+   Console.WriteLine($"PASS {checks} compatibility checks. External-mod checks require NOS_COMPAT_FIXTURES.");
+   return;
+  }
   foreach(var c in cases){Check(File.Exists(c.File),"Missing audited binary "+c.File);var a=AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(c.File));var handler=AccessTools.Method(a.GetType(c.Type,true),c.Handler);Patch(c,handler);var info=Harmony.GetPatchInfo(c.Target)!;var list=c.Kind=="prefix"?info.Prefixes:c.Kind=="postfix"?info.Postfixes:info.Transpilers;var patch=list.Single(p=>p.owner==c.Owner);Check(KnownPatchCompatibility.Allows(c.Module,c.Target,patch,c.Kind),"audited handler allowed: "+c.Module);Check(!KnownPatchCompatibility.Allows(c.Module,c.Target,patch,"finalizer"),"wrong patch kind rejected");Check(!KnownPatchCompatibility.Allows("unrelated",c.Target,patch,c.Kind),"no cross-module owner exception");}
   try{
    // Compare the real ARL-patched native empty firepit with the fast path.
