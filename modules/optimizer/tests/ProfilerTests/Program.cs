@@ -102,6 +102,8 @@ Check("atomic export aliases, retention and no leftover temporaries", () =>
     {
         var r = new ProfileSession(2, 2).Snapshot([], [], "fixture");
         ReportExporter.Write(path, "profile-1", r, 1); ReportExporter.Write(path, "profile-2", r, 1);
+        Assert(File.ReadAllText(Path.Combine(path, "latest.json")) == ReportExporter.ToJson(r), "streamed JSON matches API output");
+        Assert(File.ReadAllText(Path.Combine(path, "latest.csv")) == ReportExporter.ToCsv(r), "streamed CSV matches API output");
         Assert(File.Exists(Path.Combine(path, "latest.json")) && File.Exists(Path.Combine(path, "latest.csv")));
         Assert(Directory.GetFiles(path, "profile-*.json").Length == 1 && Directory.GetFiles(path, "*.tmp").Length == 0);
         JsonDocument.Parse(File.ReadAllText(Path.Combine(path, "latest.json"))).Dispose();
