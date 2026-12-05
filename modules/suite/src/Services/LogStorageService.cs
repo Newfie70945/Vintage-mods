@@ -1422,6 +1422,7 @@ LIMIT $limit;";
         List<QueuedEntityEventPayload> entityBatch,
         List<EntityActivityAggregate> aggregateBatch,
         List<ContainerSnapshotRecord> snapshotBatch,
+        ref object?[]? snapshotPayloads,
         CancellationToken token)
     {
         // Important memory-safety invariant: once a batch is accepted and removed from the
@@ -1437,12 +1438,13 @@ LIMIT $limit;";
         {
             try
             {
+                snapshotPayloads ??= PrepareSnapshotPayloads(snapshotBatch);
                 writeGate.Wait(token);
                 try
                 {
                     InsertMixedWriterBatchPrepared(
                         conn, eventCmd, aggregateCmd, snapshotCmd,
-                        genericBatch, entityBatch, aggregateBatch, snapshotBatch);
+                        genericBatch, entityBatch, aggregateBatch, snapshotBatch, snapshotPayloads);
                 }
                 finally
                 {
@@ -1491,6 +1493,7 @@ LIMIT $limit;";
         var aggregateBatch = new List<EntityActivityAggregate>(256);
         var snapshotBatch = new List<ContainerSnapshotRecord>(128);
         bool localBatchPending = false;
+        object?[]? snapshotPayloads = null;
 
         while (!token.IsCancellationRequested)
         {
@@ -1592,10 +1595,12 @@ LIMIT $limit;";
                             entityBatch,
                             aggregateBatch,
                             snapshotBatch,
+                            ref snapshotPayloads,
                             token);
                         sw.Stop();
                         if (!written) break;
                         localBatchPending = false;
+                        snapshotPayloads = null;
 
                         Interlocked.Add(ref writtenEvents, eventRowCount);
                         Interlocked.Add(ref writtenEntityEvents, entityBatch.Count);
@@ -1651,12 +1656,13 @@ LIMIT $limit;";
         {
             try
             {
+                snapshotPayloads ??= PrepareSnapshotPayloads(snapshotBatch);
                 writeGate.Wait();
                 try
                 {
                     InsertMixedWriterBatchPrepared(
                         conn, cmd, aggregateCmd, snapshotCmd,
-                        genericBatch, entityBatch, aggregateBatch, snapshotBatch);
+                        genericBatch, entityBatch, aggregateBatch, snapshotBatch, snapshotPayloads);
                 }
                 finally { writeGate.Release(); }
 
@@ -2072,13 +2078,6 @@ LIMIT $limit;";
         InsertEventsPrepared(conn, cmd, records);
     }
 
-    private void InsertSnapshots(List<ContainerSnapshotRecord> records)
-    {
-        using var conn = OpenConnection();
-        using var cmd = CreatePreparedSnapshotInsert(conn);
-        InsertSnapshotsPrepared(conn, cmd, records);
-    }
-
     private static SqliteCommand CreatePreparedEventInsert(SqliteConnection conn)
     {
         var cmd = conn.CreateCommand();
@@ -2221,7 +2220,7 @@ VALUES
         cmd.Transaction = null;
     }
 
-    private void InsertMixedWriterBatchPrepared(
+    private static void InsertMixedWriterBatchPrepared(
         SqliteConnection conn,
         SqliteCommand eventCmd,
         SqliteCommand aggregateCmd,
@@ -2229,7 +2228,8 @@ VALUES
         List<QueuedEventPayload> genericRecords,
         List<QueuedEntityEventPayload> entityRecords,
         List<EntityActivityAggregate> aggregateRecords,
-        List<ContainerSnapshotRecord> snapshotRecords)
+        List<ContainerSnapshotRecord> snapshotRecords,
+        object?[] snapshotPayloads)
     {
         using var tx = conn.BeginTransaction();
         eventCmd.Transaction = tx;
@@ -2255,9 +2255,9 @@ VALUES
                 aggregateCmd.ExecuteNonQuery();
             }
 
-            foreach (var r in snapshotRecords)
+            for (int index = 0; index < snapshotRecords.Count; index++)
             {
-                SetSnapshotParameters(snapshotCmd, r);
+                SetSnapshotParameters(snapshotCmd, snapshotRecords[index], GetPreparedPayload(snapshotPayloads, index));
                 snapshotCmd.ExecuteNonQuery();
             }
 
@@ -2418,17 +2418,44 @@ VALUES
         cmd.Transaction = null;
     }
 
-    private void InsertSnapshotsPrepared(SqliteConnection conn, SqliteCommand cmd, List<ContainerSnapshotRecord> records)
+    private object?[] PrepareSnapshotPayloads(List<ContainerSnapshotRecord> records)
+    {
+        if (records.Count == 0 || compressContainerSnapshots?.Invoke() != true) return [];
+
+        // Keep only one bounded set of encoded values across transaction retries.
+        // Rows that exceed the budget use their normal text representation.
+        const long RetainedBytes = 8 * 1024 * 1024;
+        long available = RetainedBytes;
+        var payloads = new object?[records.Count];
+        for (int index = 0; index < records.Count && available > 0; index++)
+        {
+            var json = JsonConvert.SerializeObject(records[index].Slots);
+            var payload = SnapshotPayloadCodec.Encode(json, enabled: true);
+            long bytes = payload is byte[] compressed ? compressed.Length : json.Length * 2L;
+            if (bytes > available) continue;
+            payloads[index] = payload;
+            available -= bytes;
+        }
+        return payloads;
+    }
+
+    private static object? GetPreparedPayload(object?[] payloads, int index) =>
+        payloads.Length == 0 ? null : payloads[index];
+
+    private static void InsertSnapshotsPrepared(SqliteConnection conn, SqliteCommand cmd, List<ContainerSnapshotRecord> records, object?[] payloads)
     {
         using var tx = conn.BeginTransaction();
         cmd.Transaction = tx;
-        foreach (var r in records)
+        try
         {
-            SetSnapshotParameters(cmd, r);
-            cmd.ExecuteNonQuery();
+            for (int index = 0; index < records.Count; index++)
+            {
+                SetSnapshotParameters(cmd, records[index], GetPreparedPayload(payloads, index));
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
-        tx.Commit();
-        cmd.Transaction = null;
+        finally { cmd.Transaction = null; }
     }
 
     private static void SetEventParameters(SqliteCommand cmd, LogEventRecord r)
@@ -2448,7 +2475,7 @@ VALUES
         cmd.Parameters["$meta"].Value = JsonConvert.SerializeObject(r.Meta);
     }
 
-    private void SetSnapshotParameters(SqliteCommand cmd, ContainerSnapshotRecord r)
+    private static void SetSnapshotParameters(SqliteCommand cmd, ContainerSnapshotRecord r, object? preparedPayload)
     {
         cmd.Parameters["$ticks"].Value = r.TimestampUtc.Ticks;
         cmd.Parameters["$utc"].Value = string.Empty;
@@ -2467,8 +2494,7 @@ VALUES
         cmd.Parameters["$slotCount"].Value = r.SlotCount;
         cmd.Parameters["$nonEmpty"].Value = r.NonEmptySlotCount;
         cmd.Parameters["$total"].Value = r.TotalItemCount;
-        cmd.Parameters["$slots"].Value = SnapshotPayloadCodec.Encode(JsonConvert.SerializeObject(r.Slots),
-            compressContainerSnapshots?.Invoke() == true);
+        cmd.Parameters["$slots"].Value = preparedPayload ?? JsonConvert.SerializeObject(r.Slots);
     }
 
     private void MigrateLegacyJsonlSafe(CancellationToken token)
@@ -2591,8 +2617,10 @@ VALUES
 
     private void ExecuteMigrationSnapshotBatch(SqliteConnection conn, List<ContainerSnapshotRecord> records)
     {
+        var payloads = PrepareSnapshotPayloads(records);
+        using var cmd = CreatePreparedSnapshotInsert(conn);
         writeGate.Wait(cts.Token);
-        try { InsertSnapshotsUsingConnection(conn, records); }
+        try { InsertSnapshotsPrepared(conn, cmd, records, payloads); }
         finally { writeGate.Release(); }
         Thread.Sleep(1);
     }
@@ -2601,12 +2629,6 @@ VALUES
     {
         using var cmd = CreatePreparedEventInsert(conn);
         InsertEventsPrepared(conn, cmd, records);
-    }
-
-    private void InsertSnapshotsUsingConnection(SqliteConnection conn, List<ContainerSnapshotRecord> records)
-    {
-        using var cmd = CreatePreparedSnapshotInsert(conn);
-        InsertSnapshotsPrepared(conn, cmd, records);
     }
 
     private static string LegacyDimensionName(int dimension) => dimension switch
@@ -2849,8 +2871,9 @@ VALUES
             if (batch.Count == 0) break;
             try
             {
+                var payloads = PrepareSnapshotPayloads(batch);
                 writeGate.Wait();
-                try { InsertSnapshotsPrepared(conn, cmd, batch); }
+                try { InsertSnapshotsPrepared(conn, cmd, batch, payloads); }
                 finally { writeGate.Release(); }
                 Interlocked.Add(ref writtenSnapshots, batch.Count);
             }
