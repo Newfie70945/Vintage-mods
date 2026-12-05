@@ -26,7 +26,8 @@ public sealed class ChatGuardService : IDisposable
 
     private readonly ICoreServerAPI api;
     private readonly EventBusListenerDelegate controlEventListener;
-    private ChatGuardConfig config;
+    private ChatGuardConfig config = null!;
+    private (string Original, string Bounded)[] blockedTerms = [];
     private ChatGuardState state;
     private readonly Dictionary<string, Queue<ChatSample>> samples = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CachedDecision> recentDecisions = new(StringComparer.OrdinalIgnoreCase);
@@ -51,7 +52,7 @@ public sealed class ChatGuardService : IDisposable
     {
         this.api = api;
         controlEventListener = OnControlEvent;
-        config = LoadConfig();
+        ApplyConfig(LoadConfig());
         statePath = Path.Combine(api.GetOrCreateDataPath("ModConfig"), StateFile);
         Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
         state = LoadState();
@@ -311,7 +312,7 @@ public sealed class ChatGuardService : IDisposable
                     HandleTestRequest(tree);
                     break;
                 case "reload":
-                    config = LoadConfig();
+                    ApplyConfig(LoadConfig());
                     tree.SetBool("success", true);
                     tree.SetString("message", "ChatGuard configuration reloaded.");
                     FillSnapshot(tree);
@@ -670,7 +671,7 @@ public sealed class ChatGuardService : IDisposable
                     response.Message = "Dry-run complete. No moderation state or counters were changed.";
                     break;
                 case "reload":
-                    config = LoadConfig();
+                    ApplyConfig(LoadConfig());
                     response.Message = "ChatGuard configuration reloaded.";
                     break;
                 default:
@@ -716,7 +717,7 @@ public sealed class ChatGuardService : IDisposable
         }
         if (op == "reload")
         {
-            config = LoadConfig();
+            ApplyConfig(LoadConfig());
             Reply(player, groupId, "ChatGuard configuration reloaded.");
             return;
         }
@@ -933,7 +934,18 @@ public sealed class ChatGuardService : IDisposable
     {
         candidate.Clamp();
         api.StoreModConfig(candidate, ChatGuardConfig.ConfigFile);
-        config = candidate; // Publish only after persistence succeeds.
+        ApplyConfig(candidate); // Publish only after persistence succeeds.
+    }
+
+    private void ApplyConfig(ChatGuardConfig candidate)
+    {
+        blockedTerms = candidate.BlockedTerms.Terms
+            .Select(term => (Original: term, Normalized: NormalizeForMatching(term)))
+            .Where(term => term.Normalized.Length > 0)
+            .Select(term => (term.Original, " " + term.Normalized + " "))
+            .ToArray();
+        config = candidate;
+        recentDecisions.Clear();
     }
 
     private void SaveState()
@@ -1154,18 +1166,14 @@ public sealed class ChatGuardService : IDisposable
 
     private bool TryFindBlockedTerm(string normalized, out string term)
     {
-        foreach (string configured in config.BlockedTerms.Terms)
+        if (blockedTerms.Length != 0)
         {
-            string needle = NormalizeForMatching(configured);
-            if (needle.Length > 0)
+            string haystack = " " + normalized + " ";
+            foreach (var entry in blockedTerms)
             {
-                string haystack = " " + normalized + " ";
-                string boundedNeedle = " " + needle + " ";
-                if (haystack.Contains(boundedNeedle, StringComparison.OrdinalIgnoreCase))
-                {
-                    term = configured;
-                    return true;
-                }
+                if (!haystack.Contains(entry.Bounded, StringComparison.OrdinalIgnoreCase)) continue;
+                term = entry.Original;
+                return true;
             }
         }
         term = "";

@@ -15,7 +15,10 @@ namespace NewfiesServerEssentials.Discord.Linking;
 /// </summary>
 public sealed class DiscordRoleSyncService
 {
-    private const int SchedulerTickMs = 10_000;
+    private const int SchedulerTickMs = 1000;
+    private const int PeriodicRequestsPerTick = 4;
+    private readonly Queue<string> pendingSweep = new();
+    private string sweepSource = "";
 
     private readonly ICoreServerAPI sapi;
     private readonly Func<DiscordRoleSyncConfig> getConfig;
@@ -62,6 +65,7 @@ public sealed class DiscordRoleSyncService
     public void Unregister()
     {
         active = false;
+        pendingSweep.Clear();
         sapi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
         if (schedulerListenerId >= 0)
         {
@@ -207,28 +211,38 @@ public sealed class DiscordRoleSyncService
     {
         if (!active || !IsStorageReady || !getConfig().Enabled || requestSyncAsync == null) return;
 
+        if (pendingSweep.Count != 0) return;
+        sweepSource = source;
         foreach (var player in LivePlayers())
-        {
-            if (linkService.GetByPlayerUid(player.PlayerUID) == null)
-            {
-                if (store.Get(player.PlayerUID) != null) RestoreIfNoLongerLinked(player, source);
-                continue;
-            }
-            QueueSync(player.PlayerUID, source);
-        }
+            pendingSweep.Enqueue(player.PlayerUID);
     }
 
     private void SchedulerTick()
     {
         if (!active) return;
         var cfg = getConfig();
-        if (!cfg.Enabled) return;
+        if (!cfg.Enabled || !IsStorageReady)
+        {
+            pendingSweep.Clear();
+            return;
+        }
 
         long now = Environment.TickCount64;
-        if (now < nextPeriodicSyncAtMs) return;
-        int intervalSeconds = Math.Clamp(cfg.SyncIntervalSeconds, 30, 3600);
-        nextPeriodicSyncAtMs = now + intervalSeconds * 1000L;
-        RequestSyncForOnline("periodic");
+        if (pendingSweep.Count == 0 && now >= nextPeriodicSyncAtMs)
+        {
+            nextPeriodicSyncAtMs = now + Math.Clamp(cfg.SyncIntervalSeconds, 30, 3600) * 1000L;
+            RequestSyncForOnline("periodic");
+        }
+
+        for (int dispatched = 0; dispatched < PeriodicRequestsPerTick && pendingSweep.TryDequeue(out string? uid); dispatched++)
+        {
+            var player = FindLivePlayer(uid);
+            if (player == null) continue;
+            if (linkService.GetByPlayerUid(uid) != null)
+                QueueSync(uid, sweepSource);
+            else if (store.Get(uid) != null)
+                RestoreIfNoLongerLinked(player, sweepSource);
+        }
     }
 
     private void OnPlayerNowPlaying(IServerPlayer player)
@@ -391,15 +405,14 @@ public sealed class DiscordRoleSyncService
         if (string.IsNullOrWhiteSpace(playerUid)) return null;
         try
         {
-            var player = (sapi.Server.Players ?? Array.Empty<IServerPlayer>())
-                .FirstOrDefault(p => p != null && p.PlayerUID == playerUid && IsLive(p));
-            if (player != null) return player;
+            if (sapi.World.PlayerByUid(playerUid) is IServerPlayer player && IsLive(player)) return player;
         }
         catch { }
 
         try
         {
-            return sapi.World.PlayerByUid(playerUid) is IServerPlayer p && IsLive(p) ? p : null;
+            return (sapi.Server.Players ?? Array.Empty<IServerPlayer>())
+                .FirstOrDefault(player => player != null && player.PlayerUID == playerUid && IsLive(player));
         }
         catch { return null; }
     }
