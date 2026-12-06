@@ -39,6 +39,21 @@ public sealed partial class OptimizerMod : ModSystem
             .RequiresPrivilege(Privilege.controlserver).HandleWith(_ => TextCommandResult.Success(Status()));
         root.BeginSubCommand("status").HandleWith(_ => TextCommandResult.Success(Status())).EndSubCommand();
         root.BeginSubCommand("modules").HandleWith(_ => TextCommandResult.Success(string.Join("\n",CurrentModules().Select(m=>$"{m.Name}: {m.Status} — {m.Reason}")))).EndSubCommand();
+        root.BeginSubCommand("reapply").WithDescription("Retry the currently configured optimization modules.")
+            .HandleWith(_ =>
+            {
+                try
+                {
+                    ReapplyModules(RequireEditableConfig());
+                    return TextCommandResult.Success("Current settings reapplied. Use /optimizer modules to check activation.");
+                }
+                catch (InvalidOperationException error) { return TextCommandResult.Error(error.Message); }
+                catch (Exception error)
+                {
+                    api.Logger.Error("[NewfiesOptimizer] Module retry failed ({0}).", error.GetType().Name);
+                    return TextCommandResult.Error("Module retry failed. Check the server log and /optimizer modules.");
+                }
+            }).EndSubCommand();
         var profile = root.BeginSubCommand("profile").WithDescription("Start/stop a bounded profiler capture.");
         profile.BeginSubCommand("start").HandleWith(_ => TextCommandResult.Success(profiler.Start())).EndSubCommand();
         profile.BeginSubCommand("stop").HandleWith(_ => TextCommandResult.Success(profiler.Stop())).EndSubCommand();
