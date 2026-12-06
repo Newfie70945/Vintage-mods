@@ -89,9 +89,22 @@ Check("CSV uses invariant decimal and blanks for unavailable metrics", () =>
     try
     {
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
-        var s = new ProfileSession(2, 2); s.AddSample(new() { ElapsedSeconds = 1.25, ProcessCpuPercent = 23.5 });
-        string csv = ReportExporter.ToCsv(s.Snapshot([], [], "fixture"));
-        Assert(csv.Contains(",1.25,") && csv.Contains(",23.5,") && !csv.Contains("1,25"));
+        var s = new ProfileSession(2, 2);
+        s.AddSample(new()
+        {
+            TimestampUtc = new DateTimeOffset(2026, 12, 6, 12, 30, 0, TimeSpan.FromMinutes(-210)),
+            ElapsedSeconds = 1.25,
+            TickCount = long.MaxValue,
+            ProcessCpuPercent = 23.5,
+            LoadedEntities = int.MaxValue,
+            NetworkReceivedBytesDelta = 0,
+            ProfilerOwnWorkMs = double.Epsilon
+        });
+        string[] columns = ReportExporter.ToCsv(s.Snapshot([], [], "fixture")).Split('\n')[1].Split(',');
+        Assert(columns.Length == 25);
+        Assert(columns[0] == "2026-12-06T12:30:00.0000000-03:30" && columns[1] == "1.25");
+        Assert(columns[2] == "9223372036854775807" && columns[3] == "" && columns[6] == "23.5");
+        Assert(columns[19] == "2147483647" && columns[23] == "0" && columns[24] == "5E-324");
     }
     finally { CultureInfo.CurrentCulture = old; }
 });
@@ -102,6 +115,8 @@ Check("atomic export aliases, retention and no leftover temporaries", () =>
     {
         var r = new ProfileSession(2, 2).Snapshot([], [], "fixture");
         ReportExporter.Write(path, "profile-1", r, 1); ReportExporter.Write(path, "profile-2", r, 1);
+        Assert(File.ReadAllText(Path.Combine(path, "latest.json")) == ReportExporter.ToJson(r), "streamed JSON matches API output");
+        Assert(File.ReadAllText(Path.Combine(path, "latest.csv")) == ReportExporter.ToCsv(r), "streamed CSV matches API output");
         Assert(File.Exists(Path.Combine(path, "latest.json")) && File.Exists(Path.Combine(path, "latest.csv")));
         Assert(Directory.GetFiles(path, "profile-*.json").Length == 1 && Directory.GetFiles(path, "*.tmp").Length == 0);
         JsonDocument.Parse(File.ReadAllText(Path.Combine(path, "latest.json"))).Dispose();

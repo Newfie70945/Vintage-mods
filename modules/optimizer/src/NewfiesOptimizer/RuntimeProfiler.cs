@@ -35,6 +35,7 @@ public sealed class RuntimeProfiler : IDisposable
     private int mainNativeThreadId;
     private double? previousMainCpuMs;
     private Task? export;
+    private ProfileReport? stoppedReport;
     private int exportSerial;
     private bool disposed;
     private SessionEvidence? evidence;
@@ -86,6 +87,7 @@ public sealed class RuntimeProfiler : IDisposable
         if (EngineVersion.Actual != "1.22.7")
             return "Unsupported server version " + EngineVersion.Actual + "; no hooks installed.";
         if (server is null) return "Official ServerMain unavailable; no hooks installed.";
+        stoppedReport = null;
         Session = new(config.Profiling.MaxSamples, config.Profiling.MaxHotspots);
         blockedHookGroups.Clear(); timingCounters.Clear();
         previousElapsed = 0; lastTickCount = 0; previousWorkMs = 0; lastConflictCheck = 0; heartbeatFailures = 0;
@@ -115,7 +117,7 @@ public sealed class RuntimeProfiler : IDisposable
         // Capture the final interval before freezing; Hook tick counters remain actual completed ticks.
         try { TrySample(force: true); }
         catch (Exception e) { SetModule("sampling", "failed", "Final sample unavailable: " + e.GetType().Name + ". Partial measurements retained."); }
-        finally { Session!.Stop(); RemoveOwnHooks(); }
+        finally { FreezeCapture(); }
         string exportResult = exportReport && config.Profiling.ExportOnStop ? QueueExport() : "Use /optimizer export to write JSON/CSV.";
         return "Capture stopped. Data retained. " + exportResult;
     }
@@ -124,6 +126,7 @@ public sealed class RuntimeProfiler : IDisposable
     {
         if (IsRunning) return (false, "Stop the NOS capture before clearing it.");
         Session = null;
+        stoppedReport = null;
         timingCounters.Clear(); blockedHookGroups.Clear();
         return (true, "Stopped capture released. Existing exported files are unchanged; any export in progress owns its report snapshot. No forced collection was requested.");
     }
@@ -132,7 +135,7 @@ public sealed class RuntimeProfiler : IDisposable
     {
         if (Session is null) return "No capture to export. Run /optimizer profile start first.";
         if (export is { IsCompleted: false }) return "One export is already running; no extra export was queued.";
-        var snapshot = Snapshot(); // Bounded snapshot on the owning thread; serialization and disk I/O are off-thread.
+        var snapshot = stoppedReport ?? BuildSnapshot(); // Bounded snapshot on the owning thread; serialization and disk I/O are off-thread.
         string stem = "profile-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + "-" + ++exportSerial;
         ExportFailure = null;
         export = Task.Run(() =>
@@ -143,9 +146,31 @@ public sealed class RuntimeProfiler : IDisposable
         return "Export queued in NewfiesOptimizer/ (one concurrent export maximum).";
     }
 
-    public ProfileReport Snapshot() => (Session?.Snapshot(Capabilities(), GetModules(), EngineVersion.Actual)
+    private void FreezeCapture()
+    {
+        Session!.Stop();
+        RemoveOwnHooks();
+        stoppedReport = BuildSnapshot();
+    }
+
+    public ProfileReport Snapshot()
+    {
+        if (stoppedReport is not { } frozen) return BuildSnapshot();
+        return frozen with
+        {
+            Samples = (TelemetrySample[])frozen.Samples.Clone(),
+            Hotspots = (HotspotSummary[])frozen.Hotspots.Clone(),
+            Capabilities = (MetricCapability[])frozen.Capabilities.Clone(),
+            Modules = (ModuleStatus[])frozen.Modules.Clone(),
+            Notes = (string[])frozen.Notes.Clone(),
+            EngineCounters = new Dictionary<string, long>(frozen.EngineCounters)
+        };
+    }
+
+    private ProfileReport BuildSnapshot() => (Session?.Snapshot(Capabilities(), GetModules(), EngineVersion.Actual)
         ?? throw new InvalidOperationException("No capture.")) with
-        { EngineCounters = ExternalCounters?.Invoke() ?? new Dictionary<string,long>() };
+        { EngineCounters = ExternalCounters?.Invoke()?.ToDictionary(entry => entry.Key, entry => entry.Value)
+            ?? new Dictionary<string, long>() };
 
     public string Status()
     {
@@ -361,7 +386,7 @@ public sealed class RuntimeProfiler : IDisposable
         {
             if (++heartbeatFailures == 1) api.Logger.Warning("[NewfiesOptimizer] Sampling failed ({0}); engine gameplay continues.", e.GetType().Name);
             SetModule("sampling", "failed", e.GetType().Name + "; capture disabled after three failures.");
-            if (heartbeatFailures >= 3 && IsRunning) { Session!.Stop(); RemoveOwnHooks(); }
+            if (heartbeatFailures >= 3 && IsRunning) FreezeCapture();
         }
     }
 
@@ -446,31 +471,33 @@ public sealed class RuntimeProfiler : IDisposable
     private void PlayerConnected(IServerPlayer player) => evidence?.Emit("connected", player.PlayerUID, config.Benchmarking.RunId, server?.Config.VerifyPlayerAuth == true);
     private void PlayerDisconnected(IServerPlayer player) => evidence?.Emit("disconnected", player.PlayerUID, config.Benchmarking.RunId, server?.Config.VerifyPlayerAuth == true);
 
-    public struct TickState { public int Index; public long Count; public long Start; }
+    public struct TickState { public ProfileSession? Session; public int Index; public long Count; public long Start; }
     public static void ProcessPrefix(ServerMain __instance, out TickState __state)
     {
         __state = default;
         var owner = active;
-        if (owner?.IsRunning != true) return;
+        var session = owner?.Session;
+        if (session?.Running != true) return;
         try
         {
             long start = Stopwatch.GetTimestamp();
             int index = __instance.StatsCollectorIndex;
-            __state = new() { Index = index, Count = __instance.StatsCollector[index].ticksTotal, Start = start };
-            if (owner.mainNativeThreadId == 0 && !owner.config.Compatibility.SafeMode && owner.config.Profiling.MainThreadCpu)
+            __state = new() { Session = session, Index = index, Count = __instance.StatsCollector[index].ticksTotal, Start = start };
+            if (owner!.mainNativeThreadId == 0 && !owner.config.Compatibility.SafeMode && owner.config.Profiling.MainThreadCpu)
             {
                 // -1 records "unavailable" (e.g. libc without gettid) so the lookup is not retried every tick.
                 try { owner.mainNativeThreadId = OperatingSystem.IsLinux() ? NativeGetTid() : OperatingSystem.IsWindows() ? (int)NativeGetCurrentThreadId() : -1; }
                 catch (Exception e) { owner.mainNativeThreadId = -1; owner.SetModule("mainThreadCpu", "failed", "OS thread id unavailable (" + e.GetType().Name + "); main-thread CPU is not reported."); }
             }
-            owner.Session!.AddHookOverhead(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            session.AddHookOverhead(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
-        catch { owner.SetModule("tickMetrics", "failed", "Tick prefix unavailable; no gameplay modification."); }
+        catch { owner!.SetModule("tickMetrics", "failed", "Tick prefix unavailable; no gameplay modification."); }
     }
     public static void ProcessPostfix(ServerMain __instance, TickState __state)
     {
         var owner = active;
-        if (owner?.IsRunning != true || __state.Start == 0) return;
+        var session = __state.Session;
+        if (session?.Running != true || !ReferenceEquals(owner?.Session, session)) return;
         long start = Stopwatch.GetTimestamp();
         try
         {
@@ -479,14 +506,14 @@ public sealed class RuntimeProfiler : IDisposable
             if ((index != __state.Index || stats.ticksTotal != __state.Count) && stats.ticksTotal > 0)
             {
                 int last = (stats.tickTimeIndex + stats.tickTimes.Length - 1) % stats.tickTimes.Length;
-                owner.Session!.Tick(stats.tickTimes[last]);
+                session.Tick(stats.tickTimes[last]);
             }
-            owner.Session!.AddHookOverhead(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            session.AddHookOverhead(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
-        catch { owner.SetModule("tickMetrics", "failed", "Tick collector unavailable; stock simulation unchanged."); }
+        catch { owner!.SetModule("tickMetrics", "failed", "Tick collector unavailable; stock simulation unchanged."); }
     }
 
-    public struct TimingState { public HotspotCounter? Counter; public long Started; public bool Sampled; }
+    public struct TimingState { public ProfileSession? Session; public HotspotCounter? Counter; public long Started; public bool Sampled; }
     public static void TimingPrefix(MethodBase __originalMethod, out TimingState __state)
     {
         __state = default;
@@ -497,7 +524,7 @@ public sealed class RuntimeProfiler : IDisposable
             long observerStarted = Stopwatch.GetTimestamp();
             if (!owner!.timingCounters.TryGetValue(__originalMethod, out var counter)) return;
             bool sampled = counter.AlwaysSample || counter.Calls % owner!.config.Profiling.SystemSampleEvery == 0;
-            __state = new() { Counter = counter, Sampled = sampled, Started = sampled ? Stopwatch.GetTimestamp() : 0 };
+            __state = new() { Session = s, Counter = counter, Sampled = sampled, Started = sampled ? Stopwatch.GetTimestamp() : 0 };
             s.AddHookOverhead(Stopwatch.GetElapsedTime(observerStarted).TotalMilliseconds);
         }
         catch { /* Observers must never throw into gameplay. */ }
@@ -525,15 +552,15 @@ public sealed class RuntimeProfiler : IDisposable
             }
             if (counter is null) return;
             bool sampled = counter.Calls % owner!.config.Profiling.SystemSampleEvery == 0;
-            __state = new() { Counter = counter, Sampled = sampled, Started = sampled ? Stopwatch.GetTimestamp() : 0 };
+            __state = new() { Session = s, Counter = counter, Sampled = sampled, Started = sampled ? Stopwatch.GetTimestamp() : 0 };
             s.AddHookOverhead(Stopwatch.GetElapsedTime(observerStarted).TotalMilliseconds);
         }
         catch { /* Handler and original exception behavior are never altered. */ }
     }
     public static void TimingPostfix(TimingState __state)
     {
-        var s = active?.Session;
-        if (s?.Running != true || __state.Counter is null) return;
+        var s = __state.Session;
+        if (s?.Running != true || __state.Counter is null || !ReferenceEquals(active?.Session, s)) return;
         try
         {
             long observerStarted = Stopwatch.GetTimestamp();
