@@ -14,6 +14,7 @@
 <Compile Include="../../src/WorldRepair/RetainedBlockFindings.cs" Link="RetainedBlockFindings.cs"/>
 <Compile Include="../../src/WorldRepair/BlockIdChunkCodec.cs" Link="BlockIdChunkCodec.cs"/>
 <Compile Include="../../src/WorldRepair/SavedBlockEntityInspector.cs" Link="SavedBlockEntityInspector.cs"/>
+<Compile Include="../../src/Services/SnapshotPayloadCodec.cs" Link="SnapshotPayloadCodec.cs"/>
 <Compile Include="../../src/WorldRepair/InventoryRestoreHistory.cs" Link="InventoryRestoreHistory.cs"/>
 <Compile Include="../../src/WorldRepair/BlockHistoryAdvisor.cs" Link="BlockHistoryAdvisor.cs"/>
 <Reference Include="Microsoft.Data.Sqlite"><HintPath>$(VINTAGE_STORY)/Lib/Microsoft.Data.Sqlite.dll</HintPath><Private>false</Private></Reference>

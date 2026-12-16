@@ -1,3 +1,4 @@
+using BlockLogger.Services;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -38,7 +39,7 @@ public static class InventoryRestoreHistory
         using(var row=cmd.ExecuteReader()){
             if(!row.Read())throw new InvalidOperationException("Snapshot is absent or belongs to a different world, dimension or coordinate.");
             if(row.IsDBNull(5)||row.GetInt64(5)>65536)throw new InvalidDataException("Snapshot slot data is missing or oversized.");
-            source=new Source{Id=id,TimestampUtc=new DateTime(row.GetInt64(0),DateTimeKind.Utc),Code=row.GetString(1),SlotCount=row.GetInt32(2),Slots=JsonSerializer.Deserialize<List<BlockHistoryAdvisor.SnapshotSlot>>(row.GetString(6),new JsonSerializerOptions{PropertyNameCaseInsensitive=true,MaxDepth=8})??throw new InvalidDataException("Missing snapshot slots.")};
+            source=new Source{Id=id,TimestampUtc=new DateTime(row.GetInt64(0),DateTimeKind.Utc),Code=row.GetString(1),SlotCount=row.GetInt32(2),Slots=JsonSerializer.Deserialize<List<BlockHistoryAdvisor.SnapshotSlot>>(SnapshotPayloadCodec.Read(row, 6),new JsonSerializerOptions{PropertyNameCaseInsensitive=true,MaxDepth=8})??throw new InvalidDataException("Missing snapshot slots.")};
             if(source.TimestampUtc>DateTime.UtcNow)throw new InvalidDataException("Snapshot timestamp is in the future; automatic restoration is refused.");
             if(!source.Code.Contains(':'))source.Code="game:"+source.Code;
             if(source.SlotCount<1||source.SlotCount>64||source.Slots.Count==0||source.Slots.Count>64||source.Slots.Any(s=>s==null||s.SlotId<0||s.SlotId>=source.SlotCount||s.StackSize<=0||string.IsNullOrWhiteSpace(s.ItemCode)||s.ItemCode.Length>256)||source.Slots.Select(s=>s.SlotId).Distinct().Count()!=source.Slots.Count||source.Slots.Count!=row.GetInt32(3)||source.Slots.Sum(s=>(long)s.StackSize)!=row.GetInt64(4))throw new InvalidDataException("Snapshot counts or slots are invalid, empty or unsupported.");

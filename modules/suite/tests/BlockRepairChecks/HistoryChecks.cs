@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using BlockLogger.Services;
 using BlockLogger.WorldRepair;
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
@@ -29,6 +30,65 @@ static class HistoryChecks
             Assert(InventoryRestoreHistory.LatestBefore(path,"world-a",10,20,30,0,start.AddSeconds(2)).Id==1,"latest snapshot lookup binds exact position and cutoff");
             var restore=InventoryRestoreHistory.Read(path,"world-a",10,20,30,0,1);Assert(restore.Slots[0].StackSize==7&&restore.Hash.Length==64,"exact snapshot selected for restoration");
             try{InventoryRestoreHistory.Read(path,"other-world",10,20,30,0,1);throw new Exception("Missing restore world binding");}catch(InvalidOperationException){checks++;}
+            var manySlots = Enumerable.Range(0, 32).Select(index => new BlockHistoryAdvisor.SnapshotSlot
+            {
+                SlotId = index, ItemCode = "game:firewood", StackSize = 16
+            }).ToArray();
+            string largeJson = JsonSerializer.Serialize(manySlots);
+            Assert(SnapshotPayloadCodec.Encode(largeJson, false) is string
+                && SnapshotPayloadCodec.Encode(slots, true) is string, "disabled compression and small snapshots stay text");
+            var compressed = (byte[])SnapshotPayloadCodec.Encode(largeJson, true);
+            Assert(compressed.Length < largeJson.Length, "repetitive slot data compresses");
+            using (var insert = db.CreateCommand())
+            {
+                insert.CommandText = "INSERT INTO snapshots(timestamp_ticks,block_code,non_empty_slot_count,total_item_count,slot_count,slots_json,world_id,dimension,x,y,z) VALUES($t,'game:bookshelf',32,512,32,$json,'world-a','0',10,20,30)";
+                insert.Parameters.AddWithValue("$t", start.AddSeconds(2).Ticks);
+                insert.Parameters.Add(new SqliteParameter { ParameterName = "$json" });
+                insert.Prepare();
+                insert.Parameters["$json"].Value = compressed;
+                insert.ExecuteNonQuery();
+                insert.Parameters["$t"].Value = start.AddSeconds(3).Ticks;
+                insert.Parameters["$json"].Value = largeJson;
+                insert.ExecuteNonQuery();
+            }
+            var mixed = Read(3);
+            Assert(mixed.SnapshotsRead == 3 && mixed.InventorySnapshots.All(snapshot => snapshot.SlotsComplete),
+                "history reads plain text and compressed blobs together");
+            var compressedRestore = InventoryRestoreHistory.Read(path, "world-a", 10, 20, 30, 0, 2);
+            var plainRestore = InventoryRestoreHistory.Read(path, "world-a", 10, 20, 30, 0, 3);
+            Assert(JsonSerializer.Serialize(compressedRestore.Slots) == JsonSerializer.Serialize(plainRestore.Slots),
+                "restoration reads identical contents from both storage types");
+
+            compressed[8] ^= 1;
+            using (var corrupt = db.CreateCommand())
+            {
+                corrupt.CommandText = "UPDATE snapshots SET slots_json = $json WHERE id = 2";
+                corrupt.Parameters.AddWithValue("$json", compressed);
+                corrupt.ExecuteNonQuery();
+            }
+            Assert(Read(2).InventorySnapshots[0].Issue.Contains("integrity check"), "history flags a corrupted compressed payload");
+            try
+            {
+                InventoryRestoreHistory.LatestBefore(path, "world-a", 10, 20, 30, 0, start.AddSeconds(2));
+                throw new Exception("Invalid compressed data should refuse restoration");
+            }
+            catch (InvalidDataException) { checks++; }
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(compressed.AsSpan(4), int.MaxValue);
+            using (var oversized = db.CreateCommand())
+            {
+                oversized.CommandText = "SELECT $json";
+                oversized.Parameters.AddWithValue("$json", compressed);
+                using var reader = oversized.ExecuteReader();
+                reader.Read();
+                try
+                {
+                    SnapshotPayloadCodec.Read(reader, 0);
+                    throw new Exception("Oversized decoded snapshots should be refused before decompression");
+                }
+                catch (InvalidDataException) { checks++; }
+            }
+            Console.WriteLine($"Synthetic 32-slot snapshot: {largeJson.Length} text bytes, {compressed.Length} compressed bytes.");
+            Exec("DELETE FROM snapshots WHERE id > 1");
             Exec("UPDATE snapshots SET timestamp_ticks="+DateTime.MaxValue.Ticks);
             try{InventoryRestoreHistory.Read(path,"world-a",10,20,30,0,1);throw new Exception("Missing future snapshot guard");}catch(InvalidDataException){checks++;}
             Exec("UPDATE snapshots SET timestamp_ticks="+start.AddSeconds(1).Ticks);

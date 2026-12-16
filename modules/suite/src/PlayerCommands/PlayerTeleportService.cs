@@ -871,9 +871,10 @@ public sealed class PlayerTeleportService : IDisposable
         }
         if (pendingByUid.Count == 0 && consentIncomingByTargetUid.Count == 0) return;
         long now = NowMs();
+        var online = new BlockLogger.Services.OnlinePlayerBatch();
         foreach (var pending in pendingByUid.Values.ToArray())
         {
-            var player = OnlineByUid(pending.PlayerUid);
+            var player = online.Find(api, pending.PlayerUid);
             if (player == null)
             {
                 pendingByUid.Remove(pending.PlayerUid);
@@ -909,14 +910,20 @@ public sealed class PlayerTeleportService : IDisposable
             CompleteTeleport(player, pending, GlobalConstants.GeneralChatGroup);
         }
 
-        foreach (var request in consentIncomingByTargetUid.Values.Distinct().ToArray())
+        // One incoming entry per target. Snapshot only actionable requests before callbacks mutate the maps.
+        List<PendingConsentTeleportRequest>? due = null;
+        foreach (var request in consentIncomingByTargetUid.Values)
+            if (now >= (request.Accepted ? request.DueUtcMs : request.ExpiresUtcMs))
+                (due ??= new()).Add(request);
+        if (due == null) return;
+        foreach (var request in due)
         {
             if (!request.Accepted)
             {
                 if (now < request.ExpiresUtcMs) continue;
                 RemoveConsentRequest(request);
-                var requester = OnlineByUid(request.RequesterUid);
-                var target = OnlineByUid(request.TargetUid);
+                var requester = online.Find(api, request.RequesterUid);
+                var target = online.Find(api, request.TargetUid);
                 if (requester != null)
                     Reply(requester, GlobalConstants.GeneralChatGroup, $"Your /{request.Kind} request to {request.TargetName} expired.", false);
                 if (target != null)
@@ -926,14 +933,14 @@ public sealed class PlayerTeleportService : IDisposable
 
             if (now < request.DueUtcMs) continue;
             RemoveConsentRequest(request);
-            CompleteAcceptedConsentTeleport(request);
+            CompleteAcceptedConsentTeleport(request, ref online);
         }
     }
 
-    private void CompleteAcceptedConsentTeleport(PendingConsentTeleportRequest request)
+    private void CompleteAcceptedConsentTeleport(PendingConsentTeleportRequest request, ref BlockLogger.Services.OnlinePlayerBatch online)
     {
-        var requester = OnlineByUid(request.RequesterUid);
-        var target = OnlineByUid(request.TargetUid);
+        var requester = online.Find(api, request.RequesterUid);
+        var target = online.Find(api, request.TargetUid);
         if (requester == null)
         {
             if (target != null) Reply(target, GlobalConstants.GeneralChatGroup, "Teleport cancelled because the requesting player went offline.", false);

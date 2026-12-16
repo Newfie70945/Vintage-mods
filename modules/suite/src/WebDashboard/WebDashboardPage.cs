@@ -2739,7 +2739,7 @@ __NSS_RETENTION_HTML__
           <p class="small">Off by default: allocation savings can trade against CPU time. Uses population hysteresis. Test against your actual player workload.</p></div></details>
       </div>
       <details id="nosPending" hidden style="margin:12px 0"><summary id="nosPendingCount">Pending changes</summary><div class="tableWrap dataScroll"><table><thead><tr><th>Setting</th><th>Current server value</th><th>Your draft</th></tr></thead><tbody id="nosPendingRows"></tbody></table></div><p class="small">Review these changes before Save and Apply. Opening groups, searching or reviewing this list does not change server settings. Actual activation still depends on compatibility checks.</p></details>
-      <div class="quickActions nosActions"><button id="nosApply" class="primary">Save and Apply NOS Settings</button><button id="nosDiscard">Discard Edits</button><button id="nosProfileStart">Start NOS Capture</button><button id="nosProfileStop">Stop NOS Capture</button><button id="nosExport">Export NOS Report</button><button id="nosClearCapture">Release Stopped Capture</button></div>
+      <div class="quickActions nosActions"><button id="nosApply" class="primary">Save and Apply NOS Settings</button><button id="nosDiscard">Discard Edits</button><button id="nosReapply" disabled>Retry Current Modules</button><button id="nosProfileStart">Start NOS Capture</button><button id="nosProfileStop">Stop NOS Capture</button><button id="nosExport">Export NOS Report</button><button id="nosClearCapture">Release Stopped Capture</button></div>
       <p class="small">Entity search reuse reduces temporary objects without skipping AI ticks or changing activation ranges. Search inputs are cleared after every call. Release Stopped Capture releases retained NOS report references; exported files remain. These controls do not force GC or change process-wide GC settings.</p>
       <details class="compactNote" style="margin-top:10px"><summary>Replacing Synergy or Tungsten: current coverage</summary><p>NOS currently reduces allocations in player/entity searches, AI delegate dispatch, repulsion callbacks, physics/despawn packets, asset compression, generation requests and completed save snapshots. Each active module is listed below.</p><p>Optional collision/container traversal reuse, entity query scratch and shapeless recipe helper optimizations are also available. Optional modules now add distant AI/wander/stationary repulsion scheduling, waypoint candidate-node reuse and missing-attribute resync suppression. They do not provide full entity sleep, TCP flush batching, client delta packets, general cooking patches or terrain-noise optimizations. Removing another optimizer can remove those benefits. No full replacement or equal performance claim is made. NOS does not change GC mode or force collections.</p></details>
       <div id="nosEditState" class="small"></div>
@@ -2912,6 +2912,8 @@ __NSS_RETENTION_HTML__
   <div class="card" data-workspace-fixed="true"><div class="cardHeader"><h3>Recording &amp; recovery</h3><div class="spacer"></div><button id="blRecordingRefresh">Refresh status</button></div>
     <div id="blRecordingStatus" class="compactNote" role="status">Loading live recording status…</div><div id="blRecordingCounters" class="small"></div>
     <div class="grid" style="margin:12px 0"><label class="toggleLine"><input id="blRecEnabled" type="checkbox"> Record audit events</label><label class="toggleLine"><input id="blRecLogBlockBreak" type="checkbox"> Block breaks</label><label class="toggleLine"><input id="blRecLogBlockPlace" type="checkbox"> Block placements</label><label class="toggleLine"><input id="blRecLogBlockUse" type="checkbox"> Block interactions</label><label class="toggleLine"><input id="blRecLogContainerAccess" type="checkbox"> Container access</label><label class="toggleLine"><input id="blRecLogContainerItemChanges" type="checkbox"> Take / put item changes</label><label class="toggleLine"><input id="blRecLogContainerSnapshots" type="checkbox"> Full container snapshots</label><label class="toggleLine"><input id="blRecSnapshotOnSlotChange" type="checkbox"> Snapshots after slot changes</label></div><div class="grid"><label>Snapshot debounce (ms)<input id="blRecSnapshotDebounceMs" type="number" min="250" max="30000"></label><label>Tracked container limit<input id="blRecMaxTrackedContainerSessions" type="number" min="16" max="8192"></label></div>
+    <label class="toggleLine"><input id="blRecCompressContainerSnapshots" type="checkbox"> Compress new container snapshots</label>
+    <p class="small">Compression applies to new snapshots that benefit from it. Existing rows are kept in their current format. Compressed snapshots require a compatible Suite build to read.</p>
     <p class="small">Take/put rows record transfers; snapshots record complete contents. For future snapshot-based recovery, enable all three container content settings. Reopen containers after changing settings. Snapshot debouncing reduces repeated writes; snapshots increase database usage. Original item attributes are not stored.</p>
     <details style="margin:10px 0"><summary>Entity logging, queue limits &amp; ignored codes</summary><div class="grid" style="margin:12px 0"><label class="toggleLine"><input id="blRecLogEntityInteract" type="checkbox"> Entity interactions</label><label class="toggleLine"><input id="blRecLogEntitySpawn" type="checkbox"> Entity spawns</label><label class="toggleLine"><input id="blRecLogEntityDeath" type="checkbox"> Entity deaths</label><label class="toggleLine"><input id="blRecLogEntityDespawn" type="checkbox"> Entity despawns</label><label class="toggleLine"><input id="blRecAggregateEntitySpawnDespawn" type="checkbox"> Aggregate spawn / despawn rows</label><label class="toggleLine"><input id="blRecAdaptiveEntityAggregation" type="checkbox"> Adaptive entity aggregation</label></div><div class="grid"><label>Writer flush interval (ms)<input id="blRecFlushIntervalMs" type="number" min="100" max="60000"></label><label>Normal audit queue limit<input id="blRecMaxQueuedEvents" type="number" min="500" max="250000"></label><label>Emergency queue reserve<input id="blRecEmergencyOverflowCapacity" type="number" min="1000" max="1000000"></label><label>Entity aggregation window (ms)<input id="blRecEntityAggregateWindowMs" type="number" min="1000" max="60000"></label><label>Entity position sampling (ms; 0 = off)<input id="blRecBulkEntityPositionSampleIntervalMs" type="number" min="0" max="60000"></label><label>History search radius<input id="blRecDefaultRadius" type="number" min="0" max="256"></label><label>Default history rows<input id="blRecDefaultDisplayCount" type="number" min="1" max="2000"></label></div><div class="grid" style="margin-top:12px"><label>Ignore block-code prefixes (one per line)<textarea id="blRecIgnoredBlockCodePrefixes" rows="3" style="width:100%;box-sizing:border-box"></textarea></label><label>Ignore entity-code prefixes (one per line)<textarea id="blRecIgnoredEntityCodePrefixes" rows="3" style="width:100%;box-sizing:border-box"></textarea></label></div></details>
     <div class="quickActions"><button id="blRecordingSave" class="primary" disabled>Save recording settings</button><button id="blRecordingPreset" disabled>Prepare recovery recording</button><button id="blRecordingDiscard">Discard edits</button></div>
@@ -7261,7 +7263,7 @@ async function runBlockLoggerSearch(kind,offset=0){
 }
 
 let blRecordingDirty=false,blRecordingBusy=false,blRecordingState=null;
-const blRecordingBools=["Enabled", "LogBlockBreak", "LogBlockPlace", "LogBlockUse", "LogContainerAccess", "LogContainerItemChanges", "LogContainerSnapshots", "SnapshotOnSlotChange", "LogEntityInteract", "LogEntitySpawn", "LogEntityDeath", "LogEntityDespawn", "AggregateEntitySpawnDespawn", "AdaptiveEntityAggregation"];
+const blRecordingBools=["Enabled", "LogBlockBreak", "LogBlockPlace", "LogBlockUse", "LogContainerAccess", "LogContainerItemChanges", "LogContainerSnapshots", "SnapshotOnSlotChange", "CompressContainerSnapshots", "LogEntityInteract", "LogEntitySpawn", "LogEntityDeath", "LogEntityDespawn", "AggregateEntitySpawnDespawn", "AdaptiveEntityAggregation"];
 const blRecordingInts=["SnapshotDebounceMs", "MaxTrackedContainerSessions", "FlushIntervalMs", "MaxQueuedEvents", "EmergencyOverflowCapacity", "EntityAggregateWindowMs", "BulkEntityPositionSampleIntervalMs", "DefaultRadius", "DefaultDisplayCount"];
 const blRecordingLists=['IgnoredBlockCodePrefixes','IgnoredEntityCodePrefixes'];
 const blRecKey=name=>name[0].toLowerCase()+name.slice(1);
@@ -10329,7 +10331,7 @@ function renderNos(result){
     const mode=!state.settings.enabled?'Optimizer disabled':state.settings.safeMode?'Safe mode · stock methods':attention?'Review module status':active?'Runtime patches active':'No active patches';
     $('nosState').innerHTML=`<div class="nosHero"><div class="nosEmblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg></div><div class="nosHeroCopy"><span class="nosVersion">NOS ${esc(state.version||'')}</span><b>${esc(mode)}</b><span class="small">${state.profiling?'Capture running · stop capture to edit modules':'Capture stopped · modules can be configured independently'}</span></div></div><div class="nosRuntimeSummary" aria-label="Actual optimizer module states"><button type="button" data-nos-state-filter="active" class="nosActual active"><b>${active}</b><span>Active modules</span></button><button type="button" data-nos-state-filter="attention" class="nosActual ${attention?'attention':''}"><b>${attention}</b><span>Need attention</span></button><button type="button" data-nos-state-filter="inactive" class="nosActual"><b>${inactive}</b><span>Disabled / standby</span></button><div class="nosActual nosDraftStat"><b id="nosDraftTotal">0</b><span>Pending edits</span></div></div><p class="small nosStateNote">Actual runtime states above · configured switches below may be blocked by compatibility checks.</p>`;
   }
-  if(!available){setNavStatus('optimizations','neutral','NOS is unavailable or not installed');return;}
+  if(!available){$('nosReapply').disabled=true;setNavStatus('optimizations','neutral','NOS is unavailable or not installed');return;}
   const moduleStates=state.modules||[],activeModules=moduleStates.filter(m=>m.status==='active').length,failedModules=moduleStates.some(m=>m.status==='failed'),reviewModules=moduleStates.some(m=>!['active','disabled','standby'].includes(m.status));
   setNavStatus('optimizations',!state.settings.enabled||state.settings.safeMode?'neutral':failedModules?'bad':reviewModules?'warn':activeModules?'good':'neutral',!state.settings.enabled?'Optimizer disabled':state.settings.safeMode?'Optimizer Safe Mode: stock methods retained':`${activeModules} active NOS modules${reviewModules?' · review compatibility / fallback states':''}`);
   const locked=currentSessionRole==='ReadOnly'||safeDiagnosticsModeGlobal;
@@ -10355,12 +10357,17 @@ function renderNos(result){
 function readNosDraft(){
   const settings={};Object.entries(nosFields).forEach(([key,id])=>{if(!Object.prototype.hasOwnProperty.call(nosSnapshot?.settings||{},key))return;const el=$('nos'+id);settings[key]=el.type==='checkbox'?el.checked:el.hasAttribute('data-nos-patterns')?el.value.split(',').map(x=>x.trim()).filter(Boolean):(el.value.trim()===''?NaN:Number(el.value));});return settings;
 }
+function canReapplyNos(){
+  return !nosBusy&&!nosDirty&&currentSessionRole!=='ReadOnly'&&!safeDiagnosticsModeGlobal&&
+    !nosSnapshot?.profiling&&!!nosSnapshot?.capabilities?.includes('module-reapply');
+}
 function renderNosDraft(){
   const draft=readNosDraft(),edits=Object.entries(draft).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(nosSnapshot.settings[key]));
   nosDirty=edits.length>0;if($('nosDraftTotal')){$('nosDraftTotal').textContent=String(edits.length);$('nosDraftTotal').closest('.nosActual').classList.toggle('attention',nosDirty);}$('nosPending').hidden=!nosDirty;$('nosPendingCount').textContent=`${edits.length} pending change${edits.length===1?'':'s'} — review before Apply`;
   const show=value=>Array.isArray(value)?value.join(', '):typeof value==='boolean'?(value?'On':'Off'):Number.isFinite(value)?String(value):'Invalid value';
   $('nosPendingRows').innerHTML=edits.map(([key,value])=>`<tr><td>${esc($('nos'+nosFields[key]).closest('label')?.textContent.trim()||key)}<div class="small">${esc(key)}</div></td><td>${esc(show(nosSnapshot.settings[key]))}</td><td>${esc(show(value))}</td></tr>`).join('');
   $('nosDiscard').disabled=nosBusy||!nosDirty;
+  $('nosReapply').disabled=!canReapplyNos();
 }
 const nosGroupOpenState=new WeakMap();let nosSearching=false;
 function filterNosSettings(){
@@ -10385,7 +10392,7 @@ function renderNosModules(){
 $('nosModuleSearch').oninput=renderNosModules;$('nosModuleFilter').onchange=renderNosModules;
 async function loadNos(){try{renderNos(await api('/api/optimizations/newfies'));}catch(e){$('nosState').textContent=e.message;}}
 async function nosAction(operation){
-  if(nosBusy||currentSessionRole==='ReadOnly')return;
+  if(nosBusy||currentSessionRole==='ReadOnly'||(operation==='reapply'&&!canReapplyNos()))return;
   if(safeDiagnosticsModeGlobal&&operation!=='profile-stop'){toast('Suite Safe Diagnostics Mode blocks this change.','error');return;}
   let settings={};
   if(operation==='set'){
@@ -10408,6 +10415,7 @@ $('nosState').addEventListener('click',event=>{const button=event.target.closest
 $('nosRefresh').onclick=loadNos;
 $('nosApply').onclick=()=>nosAction('set');
 $('nosDiscard').onclick=()=>{nosDirty=false;loadNos();};
+$('nosReapply').onclick=()=>nosAction('reapply');
 $('nosProfileStart').onclick=()=>nosAction('profile-start');
 $('nosProfileStop').onclick=()=>nosAction('profile-stop');
 $('nosExport').onclick=()=>nosAction('export');

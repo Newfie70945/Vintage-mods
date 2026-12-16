@@ -1,3 +1,4 @@
+using BlockLogger.Services;
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
 
@@ -87,7 +88,7 @@ public static class BlockHistoryAdvisor
                         try
                         {
                             if(reader.IsDBNull(6)||reader.GetInt64(6)>65536||snapshot.SlotCount<0||snapshot.SlotCount>4096)throw new InvalidDataException("Snapshot exceeds bounds or lacks a valid slot count.");
-                            var slots=JsonSerializer.Deserialize<List<SnapshotSlot>>(reader.GetString(7),new JsonSerializerOptions{PropertyNameCaseInsensitive=true,MaxDepth=8})??throw new InvalidDataException("No saved slot array.");
+                            var slots=JsonSerializer.Deserialize<List<SnapshotSlot>>(SnapshotPayloadCodec.Read(reader, 7),new JsonSerializerOptions{PropertyNameCaseInsensitive=true,MaxDepth=8})??throw new InvalidDataException("No saved slot array.");
                             if(slots.Count>4096||slots.Any(s=>s==null||s.SlotId<0||s.SlotId>=snapshot.SlotCount||s.StackSize<=0||string.IsNullOrWhiteSpace(s.ItemCode)||s.ItemCode.Length>256)||slots.Select(s=>s.SlotId).Distinct().Count()!=slots.Count||slots.Count!=snapshot.RecordedOccupiedSlots||slots.Sum(s=>(long)s.StackSize)!=snapshot.RecordedItems)throw new InvalidDataException("Snapshot slot data and recorded totals disagree.");
                             snapshot.Slots=slots.Take(128).ToList();snapshot.SlotsComplete=slots.Count<=128;if(!snapshot.SlotsComplete)snapshot.Issue="Only the first 128 occupied slots are displayed.";
                         }catch(Exception e)when(e is JsonException or InvalidDataException or OverflowException){snapshot.Issue=e.Message;}

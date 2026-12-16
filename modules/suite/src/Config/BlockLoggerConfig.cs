@@ -34,6 +34,13 @@ public sealed class BlockLoggerConfig
     public int DatabaseBackupRetentionCount { get; set; } = 2;
     public int SnapshotDebounceMs { get; set; } = 2000;
     public int MaxTrackedContainerSessions { get; set; } = 1024;
+    private volatile bool compressContainerSnapshots;
+    public bool CompressContainerSnapshots
+    {
+        get => compressContainerSnapshots;
+        set => compressContainerSnapshots = value;
+    }
+
     public bool SnapshotOnSlotChange { get; set; } = false;
     public int DefaultDisplayCount { get; set; } = 10;
     public int DefaultEntityDisplayCount { get; set; } = 10;
@@ -85,6 +92,7 @@ public sealed class BlockLoggerConfig
         SnapshotDebounceMs = other.SnapshotDebounceMs;
         MaxTrackedContainerSessions = other.MaxTrackedContainerSessions;
         SnapshotOnSlotChange = other.SnapshotOnSlotChange;
+        CompressContainerSnapshots = other.CompressContainerSnapshots;
         DefaultDisplayCount = other.DefaultDisplayCount;
         DefaultEntityDisplayCount = other.DefaultEntityDisplayCount;
         DefaultRadius = other.DefaultRadius;

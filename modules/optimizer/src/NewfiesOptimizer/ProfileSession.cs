@@ -27,12 +27,13 @@ public sealed class ProfileSession
     public void Tick(double ms) { lock (gate) if (Running) ticks.Record(ms); }
     public void AddSample(TelemetrySample value) { lock (gate) if (Running) samples.Add(value); }
     public void Stop() { lock (gate) { if (!Running) return; stoppedSeconds = clock.Elapsed.TotalSeconds; Running = false; clock.Stop(); } }
-    public void AddHookOverhead(double ms) { lock (gate) { HookCalls++; HookWorkMs += ms; } }
-    public void AddSampleOverhead(double ms) { lock (gate) { SampleCalls++; SampleWorkMs += ms; } }
+    public void AddHookOverhead(double ms) { lock (gate) if (Running) { HookCalls++; HookWorkMs += ms; } }
+    public void AddSampleOverhead(double ms) { lock (gate) if (Running) { SampleCalls++; SampleWorkMs += ms; } }
     public HotspotCounter? FindHotspot(object key, string name, string category)
     {
         lock (gate)
         {
+            if (!Running) return null;
             if (hotspots.TryGetValue(key, out var value)) return value;
             if (hotspots.Count >= maxHotspots) { omitted++; return null; }
             value = new(name, category); hotspots.Add(key, value); return value;
@@ -43,7 +44,7 @@ public sealed class ProfileSession
         lock (gate) return hotspots.TryGetValue(key, out counter);
     }
     public bool HasHotspotCapacity { get { lock (gate) return hotspots.Count < maxHotspots; } }
-    public void OmitHotspotLookup() { lock (gate) omitted++; }
+    public void OmitHotspotLookup() { lock (gate) if (Running) omitted++; }
     public void Call(HotspotCounter counter, bool sampled, double ms)
     {
         lock (gate)

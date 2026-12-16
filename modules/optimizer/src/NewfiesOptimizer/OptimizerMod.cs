@@ -39,6 +39,21 @@ public sealed partial class OptimizerMod : ModSystem
             .RequiresPrivilege(Privilege.controlserver).HandleWith(_ => TextCommandResult.Success(Status()));
         root.BeginSubCommand("status").HandleWith(_ => TextCommandResult.Success(Status())).EndSubCommand();
         root.BeginSubCommand("modules").HandleWith(_ => TextCommandResult.Success(string.Join("\n",CurrentModules().Select(m=>$"{m.Name}: {m.Status} — {m.Reason}")))).EndSubCommand();
+        root.BeginSubCommand("reapply").WithDescription("Retry the currently configured optimization modules.")
+            .HandleWith(_ =>
+            {
+                try
+                {
+                    ReapplyModules(RequireEditableConfig());
+                    return TextCommandResult.Success("Current settings reapplied. Use /optimizer modules to check activation.");
+                }
+                catch (InvalidOperationException error) { return TextCommandResult.Error(error.Message); }
+                catch (Exception error)
+                {
+                    api.Logger.Error("[NewfiesOptimizer] Module retry failed ({0}).", error.GetType().Name);
+                    return TextCommandResult.Error("Module retry failed. Check the server log and /optimizer modules.");
+                }
+            }).EndSubCommand();
         var profile = root.BeginSubCommand("profile").WithDescription("Start/stop a bounded profiler capture.");
         profile.BeginSubCommand("start").HandleWith(_ => TextCommandResult.Success(profiler.Start())).EndSubCommand();
         profile.BeginSubCommand("stop").HandleWith(_ => TextCommandResult.Success(profiler.Stop())).EndSubCommand();
@@ -57,7 +72,7 @@ public sealed partial class OptimizerMod : ModSystem
         {
             if (config.Enabled && config.Profiling.AutoStart) api.Logger.Notification("[NewfiesOptimizer] " + profiler.Start());
         });
-        api.Logger.Notification("[NewfiesOptimizer] 0.20.23 engine-patch preview ready. /optimizer status and /optimizer modules show actual activation state.");
+        api.Logger.Notification("[NewfiesOptimizer] 1.1.13 engine-patch preview ready. /optimizer status and /optimizer modules show actual activation state.");
     }
 
     private string Status() => (profiler?.Status() ?? "Profiler unavailable") + "\n" + (optimizations?.Status() ?? "Engine modules unavailable");

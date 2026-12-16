@@ -104,6 +104,9 @@ public sealed class AnimalLimiterSystem : ModSystem
     private readonly Dictionary<string, ResolvedRuleCacheEntry> resolvedRuleCache = new(StringComparer.OrdinalIgnoreCase);
     private Timer? reconciliationTimer;
     private int reconciliationQueued;
+    private long reconciliationListener = -1;
+    private bool reconciliationDisposed;
+    private Dictionary<long, EntityAgent>? reconciliationDiscovery;
     private long populationScanSequence;
     private long populationScanListenerId = -1;
     private PopulationScanJob? populationScanJob;
@@ -176,6 +179,8 @@ public sealed class AnimalLimiterSystem : ModSystem
     public override void Dispose()
     {
         if (ReferenceEquals(Current, this)) Current = null;
+        Volatile.Write(ref reconciliationDisposed, true);
+        StopReconciliation();
         reconciliationTimer?.Dispose();
         reconciliationTimer = null;
         StopPopulationScanListener();
@@ -270,6 +275,7 @@ public sealed class AnimalLimiterSystem : ModSystem
         switch (action)
         {
             case LogActionType.EntitySpawn:
+                if (reconciliationDiscovery != null) reconciliationDiscovery[agent.EntityId] = agent;
                 TrackSpawn(agent, evaluate: true);
                 break;
 
@@ -334,7 +340,7 @@ public sealed class AnimalLimiterSystem : ModSystem
         return true;
     }
 
-    private void EvaluateBucket(BucketKey key, EntityBucket bucket)
+    private void EvaluateBucket(BucketKey key, EntityBucket bucket, bool persistHistory = true)
     {
         int? limit = ResolveLimitForCode(key.Code, null, out string rule);
         if (!limit.HasValue || ResolveRadiusForRule(rule) != key.RadiusChunks)
@@ -347,6 +353,7 @@ public sealed class AnimalLimiterSystem : ModSystem
         // population is not above the limit then eligible population cannot be above it either.
         if (bucket.EntityIds.Count <= limit.Value) return;
 
+        var playerPositions = CaptureOnlinePlayerPositions();
         var stale = new List<long>();
         var eligible = new List<EntityAgent>();
 
@@ -361,7 +368,7 @@ public sealed class AnimalLimiterSystem : ModSystem
 
             // Movement across a fixed region boundary is corrected by reconciliation. Avoid a
             // position read here unless we actually need to evaluate an over-limit bucket.
-            if (IsProtected(entity, out _) || IsInsideHardPlayerProtection(entity)) continue;
+            if (IsProtected(entity, out _) || IsInsideHardPlayerProtection(entity, playerPositions)) continue;
             eligible.Add(entity);
         }
 
@@ -379,7 +386,7 @@ public sealed class AnimalLimiterSystem : ModSystem
 
         int removeCount = eligible.Count - limit.Value;
         var ordered = config.KeepNearestToPlayers
-            ? eligible.OrderByDescending(NearestPlayerDistanceSq).ToList()
+            ? eligible.OrderByDescending(entity => NearestPlayerDistanceSq(entity, playerPositions)).ToList()
             : eligible.OrderByDescending(e => e.EntityId).ToList();
 
         foreach (var entity in ordered.Take(removeCount))
@@ -389,7 +396,7 @@ public sealed class AnimalLimiterSystem : ModSystem
             RemoveEntity(entity, rule, limit.Value, eligible.Count);
         }
 
-        if (historyDirty) SaveHistory();
+        if (persistHistory && historyDirty) SaveHistory();
     }
 
     private void DropBucket(BucketKey key, EntityBucket bucket)
@@ -401,16 +408,15 @@ public sealed class AnimalLimiterSystem : ModSystem
 
     private void QueueReconciliation()
     {
-        if (config.Enabled != true) return;
+        if (Volatile.Read(ref reconciliationDisposed) || config.Enabled != true) return;
         if (Interlocked.Exchange(ref reconciliationQueued, 1) != 0) return;
 
         try
         {
             sapi.Event.EnqueueMainThreadTask(() =>
             {
-                try { ReconcileBuckets(); }
-                catch (Exception e) { sapi.Logger.Warning("[AnimalLimiter] Reconciliation failed: {0}: {1}", e.GetType().Name, e.Message); }
-                finally { Interlocked.Exchange(ref reconciliationQueued, 0); }
+                try { StartReconciliation(); }
+                catch (Exception error) { ReconciliationFailed(error); }
             }, "animallimiter-reconcile");
         }
         catch
@@ -419,26 +425,76 @@ public sealed class AnimalLimiterSystem : ModSystem
         }
     }
 
-    private void ReconcileBuckets()
+    private void StartReconciliation()
     {
-        if (config.Enabled != true)
+        if (reconciliationDisposed || config.Enabled != true)
         {
-            entityBuckets.Clear();
-            entityBucketIndex.Clear();
+            StopReconciliation();
             return;
         }
 
-        entityBuckets.Clear();
-        entityBucketIndex.Clear();
+        var areas = new Queue<Vec3d>(CapturePlayerQueryCenters());
+        var discovered = reconciliationDiscovery = new Dictionary<long, EntityAgent>();
+        var (range, verticalRange) = GetAgentQueryRange();
+        Queue<BucketKey>? buckets = null;
+        reconciliationListener = sapi.Event.RegisterGameTickListener(_ =>
+        {
+            try
+            {
+                if (config.Enabled != true)
+                {
+                    StopReconciliation();
+                    return;
+                }
+                if (areas.TryDequeue(out var center))
+                {
+                    GatherAgentsAt(center, range, verticalRange, discovered);
+                    return;
+                }
 
-        var agents = GatherLoadedAgentsNearPlayers();
-        foreach (var agent in agents)
-            TrackSpawn(agent, evaluate: false);
+                if (buckets == null)
+                {
+                    // Leave the live index intact while gathering. Entries may have
+                    // despawned since their area was queried, so resolve by identity again.
+                    entityBuckets.Clear();
+                    entityBucketIndex.Clear();
+                    foreach (var id in discovered.Keys)
+                        if (ResolveLoadedAgent(id) is { } agent) TrackSpawn(agent, evaluate: false);
+                    discovered.Clear();
+                    reconciliationDiscovery = null;
+                    buckets = new Queue<BucketKey>(entityBuckets.Keys);
+                }
 
-        foreach (var pair in entityBuckets.ToList())
-            EvaluateBucket(pair.Key, pair.Value);
+                long started = Stopwatch.GetTimestamp();
+                while (buckets.TryDequeue(out var key))
+                {
+                    if (entityBuckets.TryGetValue(key, out var bucket)) EvaluateBucket(key, bucket, persistHistory: false);
+                    if (Stopwatch.GetElapsedTime(started).TotalMilliseconds >= PopulationScanTickBudgetMs) return;
+                }
+                if (historyDirty) SaveHistory();
+                StopReconciliation();
+            }
+            catch (Exception error) { ReconciliationFailed(error); }
+        }, 20);
     }
 
+    private void ReconciliationFailed(Exception error)
+    {
+        StopReconciliation();
+        sapi.Logger.Warning("[AnimalLimiter] Reconciliation failed: {0}: {1}", error.GetType().Name, error.Message);
+    }
+
+    private void StopReconciliation()
+    {
+        reconciliationDiscovery = null;
+        if (reconciliationListener >= 0)
+        {
+            long listener = reconciliationListener;
+            reconciliationListener = -1;
+            try { sapi.Event.UnregisterGameTickListener(listener); } catch { }
+        }
+        Interlocked.Exchange(ref reconciliationQueued, 0);
+    }
 
     private void RestartReconciliationTimer(bool initialStart = false)
     {
@@ -937,6 +993,7 @@ public sealed class AnimalLimiterSystem : ModSystem
 
     private void InvalidateBucketsAndReconcile()
     {
+        if (reconciliationListener >= 0) StopReconciliation();
         entityBuckets.Clear();
         entityBucketIndex.Clear();
         QueueReconciliation();
@@ -988,6 +1045,7 @@ public sealed class AnimalLimiterSystem : ModSystem
                 RestartReconciliationTimer();
                 if (!value)
                 {
+                    if (reconciliationListener >= 0) StopReconciliation();
                     entityBuckets.Clear();
                     entityBucketIndex.Clear();
                 }
@@ -1953,28 +2011,39 @@ public sealed class AnimalLimiterSystem : ModSystem
 
     private List<EntityAgent> GatherLoadedAgentsNearPlayers()
     {
-        // Gather from player-centered boxes, de-duplicate by EntityId. This avoids iterating every
-        // entity in every loaded chunk on huge worlds and follows the server's active player areas.
         var map = new Dictionary<long, EntityAgent>();
+        var (range, verticalRange) = GetAgentQueryRange();
+        foreach (var center in CapturePlayerQueryCenters())
+            GatherAgentsAt(center, range, verticalRange, map);
+        return map.Values.ToList();
+    }
+
+    private (float Range, float VerticalRange) GetAgentQueryRange()
+    {
         int maxRadiusChunks = config.RuleRadiusChunks.Count == 0
             ? config.RadiusChunks
             : Math.Max(config.RadiusChunks, config.RuleRadiusChunks.Values.Max());
-        float range = Math.Max(
-            GlobalConstants.ChunkSize,
+        float range = Math.Max(GlobalConstants.ChunkSize,
             (Math.Clamp(maxRadiusChunks, 0, 32) * 2 + 1) * GlobalConstants.ChunkSize * 1.5f);
-        float verticalRange = Math.Max(range, sapi.World.BlockAccessor.MapSizeY);
+        return (range, Math.Max(range, sapi.World.BlockAccessor.MapSizeY));
+    }
+
+    private IEnumerable<Vec3d> CapturePlayerQueryCenters()
+    {
+        var seen = new HashSet<(double X, double Y, double Z)>();
         foreach (var player in sapi.World.AllOnlinePlayers)
         {
             if (player?.Entity == null) continue;
-            if (!EntityPositionResolver.TryGetCoordinates(player.Entity, out var px, out var py, out var pz, out _)) continue;
-
-            var center = new Vec3d(px, py, pz);
-            foreach (var ent in sapi.World.GetEntitiesAround(center, range, verticalRange, e => e is EntityAgent && e is not EntityPlayer))
-            {
-                if (ent is EntityAgent agent && agent.Alive) map[agent.EntityId] = agent;
-            }
+            if (EntityPositionResolver.TryGetCoordinates(player.Entity, out var x, out var y, out var z, out _) &&
+                seen.Add((x, y, z)))
+                yield return new Vec3d(x, y, z);
         }
-        return map.Values.ToList();
+    }
+
+    private void GatherAgentsAt(Vec3d center, float range, float verticalRange, Dictionary<long, EntityAgent> agents)
+    {
+        foreach (var entity in sapi.World.GetEntitiesAround(center, range, verticalRange, e => e is EntityAgent && e is not EntityPlayer))
+            if (entity is EntityAgent agent && agent.Alive) agents[agent.EntityId] = agent;
     }
 
     private int ResolveRadiusForRule(string? rule)
@@ -2172,20 +2241,20 @@ public sealed class AnimalLimiterSystem : ModSystem
         return NearestPlayerDistanceSq(entity) <= maxSq;
     }
 
-    private double NearestPlayerDistanceSq(Entity entity)
+    private double NearestPlayerDistanceSq(Entity entity) =>
+        NearestPlayerDistanceSq(entity, CaptureOnlinePlayerPositions());
+
+    private static double NearestPlayerDistanceSq(Entity entity, List<(double X, double Y, double Z)> positions)
     {
         if (!EntityPositionResolver.TryGetCoordinates(entity, out var ex, out var ey, out var ez, out _))
             return double.MaxValue;
 
         double best = double.MaxValue;
-        foreach (var p in sapi.World.AllOnlinePlayers)
+        foreach (var p in positions)
         {
-            if (p?.Entity == null) continue;
-            if (!EntityPositionResolver.TryGetCoordinates(p.Entity, out var px, out var py, out var pz, out _)) continue;
-
-            double dx = px - ex;
-            double dy = py - ey;
-            double dz = pz - ez;
+            double dx = p.X - ex;
+            double dy = p.Y - ey;
+            double dz = p.Z - ez;
             double d = dx * dx + dy * dy + dz * dz;
             if (d < best) best = d;
         }

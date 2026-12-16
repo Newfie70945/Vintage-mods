@@ -79,6 +79,7 @@ public sealed class AntiCheatClientService : IDisposable
     private readonly object associationCacheLock = new();
     private string associationCacheKey = "";
     private Dictionary<Assembly, HashSet<string>>? associationCache;
+    private long nextGhostFallbackScanMs;
     private readonly HashSet<string> ghostedPlayerUids = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Entity> hiddenGhostEntities = new(StringComparer.OrdinalIgnoreCase);
     private readonly object runtimeSurfaceLock = new();
@@ -1160,26 +1161,49 @@ public sealed class AntiCheatClientService : IDisposable
     private void EnforceGhostVisibility()
     {
         if (disposed || ghostedPlayerUids.Count == 0) return;
-        foreach (string uid in ghostedPlayerUids.ToArray())
-            SuppressGhostEntity(uid, 0);
+        bool needsFallback = false;
+        foreach (string uid in ghostedPlayerUids)
+        {
+            var player = api.World.PlayerByUid(uid);
+            long id = player?.Entity?.EntityId
+                ?? (hiddenGhostEntities.TryGetValue(uid, out var hidden) ? hidden.EntityId : 0);
+            if (id > 0 && api.World.GetEntityById(id) is EntityPlayer entity && GhostUidMatches(entity, uid))
+                HideGhostEntity(uid, entity);
+            else
+                needsFallback = true;
+        }
+
+        // A lifecycle event normally supplies replacement IDs. Retain one shared low-rate
+        // scan for clients whose player lookup or spawn notification has not caught up.
+        long now = api.ElapsedMilliseconds;
+        if (!needsFallback || now < nextGhostFallbackScanMs) return;
+        nextGhostFallbackScanMs = now + 1000;
+        var matches = new List<EntityPlayer>();
+        foreach (var entity in api.World.LoadedEntities.Values)
+            if (entity is EntityPlayer player && ghostedPlayerUids.Contains(player.PlayerUID))
+                matches.Add(player);
+        foreach (var match in matches) HideGhostEntity(match.PlayerUID, match);
     }
+
+    private static bool GhostUidMatches(EntityPlayer player, string uid) =>
+        string.Equals(player.PlayerUID, uid, StringComparison.OrdinalIgnoreCase);
 
     private void SuppressGhostEntity(string playerUid, long entityId)
     {
         if (string.IsNullOrWhiteSpace(playerUid)) return;
+        var entity = entityId > 0 ? api.World.GetEntityById(entityId) as EntityPlayer : null;
+        if (entity == null || !GhostUidMatches(entity, playerUid))
+            entity = api.World.PlayerByUid(playerUid)?.Entity as EntityPlayer;
+        if (entity == null || !GhostUidMatches(entity, playerUid) ||
+            !api.World.LoadedEntities.ContainsKey(entity.EntityId))
+            entity = api.World.LoadedEntities.Values.OfType<EntityPlayer>()
+                .FirstOrDefault(player => GhostUidMatches(player, playerUid));
+        if (entity != null) HideGhostEntity(playerUid, entity);
+    }
 
-        Entity? entity = entityId > 0 ? api.World.GetEntityById(entityId) : null;
-        if (entity == null)
-        {
-            entity = api.World.LoadedEntities.Values
-                .OfType<EntityPlayer>()
-                .FirstOrDefault(e => string.Equals(e.PlayerUID, playerUid, StringComparison.OrdinalIgnoreCase));
-        }
-        if (entity == null) return;
-
-        string localUid = api.World.Player?.PlayerUID ?? "";
-        if (entity is EntityPlayer ep && string.Equals(ep.PlayerUID, localUid, StringComparison.OrdinalIgnoreCase)) return;
-
+    private void HideGhostEntity(string playerUid, EntityPlayer entity)
+    {
+        if (GhostUidMatches(entity, api.World.Player?.PlayerUID ?? "")) return;
         hiddenGhostEntities[playerUid] = entity;
         api.World.LoadedEntities.Remove(entity.EntityId);
     }

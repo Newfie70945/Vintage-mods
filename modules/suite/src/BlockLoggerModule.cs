@@ -145,7 +145,8 @@ public sealed class BlockLoggerModule : IDisposable
                     config.AutoMigrateLegacyLogs,
                     config.AutoDatabaseBackupIntervalHours,
                     config.DatabaseBackupRetentionCount,
-                    config.FullDatabaseIntegrityCheckOnStartup);
+                    config.FullDatabaseIntegrityCheckOnStartup,
+                    () => config.CompressContainerSnapshots);
             }
             catch (Exception error)
             {
