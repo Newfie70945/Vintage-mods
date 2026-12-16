@@ -1068,7 +1068,7 @@ public class NewfiesAfkModSystem : ModSystem, IRenderer
 
     private void OnServerLockTick(float dt)
     {
-        if (sapi == null) return;
+        if (sapi == null || afkPlayers.Count == 0) return;
 
         try
         {

@@ -2453,6 +2453,11 @@ public sealed class AdminService : IDisposable
         }
     }
 
+    internal IServerPlayer? FindOnlineByUid(string uid)
+    {
+        lock (onlineGate) return onlinePlayersByUid.GetValueOrDefault(uid);
+    }
+
     public IServerPlayer? FindOnlinePlayer(string playerOrUid)
     {
         if (string.IsNullOrWhiteSpace(playerOrUid)) return null;

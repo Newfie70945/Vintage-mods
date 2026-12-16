@@ -137,16 +137,16 @@ public sealed class SupporterLampClient : IDisposable
     private void ApplyAll()
     {
         if (disposed) return;
-        SyncFromSuiteWatchedAttributes();
+        if (SyncFromSuiteWatchedAttributes()) return;
         foreach (var pair in active) Apply(pair.Key, pair.Value);
     }
 
-    private void SyncFromSuiteWatchedAttributes()
+    private bool SyncFromSuiteWatchedAttributes()
     {
         try
         {
             var online = api.World?.AllOnlinePlayers;
-            if (online == null) return;
+            if (online == null) return false;
 
             seen.Clear();
             foreach (var player in online)
@@ -161,7 +161,7 @@ public sealed class SupporterLampClient : IDisposable
                     if (active.Remove(uid))
                     {
                         SupporterLampLightRegistry.Remove(uid);
-                        Apply(uid, null);
+                        Apply(uid, null, player.Entity);
                     }
                     continue;
                 }
@@ -169,7 +169,7 @@ public sealed class SupporterLampClient : IDisposable
                 byte hue = (byte)Math.Clamp(player.Entity.WatchedAttributes?.GetInt(WatchedHueKey, 33) ?? 33, 0, 63);
                 byte sat = (byte)Math.Clamp(player.Entity.WatchedAttributes?.GetInt(WatchedSaturationKey, 7) ?? 7, 0, 7);
                 byte brightness = (byte)Math.Clamp(player.Entity.WatchedAttributes?.GetInt(WatchedBrightnessKey, 16) ?? 16, 0, 31);
-                UpdateColor(uid, hue, sat, brightness);
+                Apply(uid, UpdateColor(uid, hue, sat, brightness), player.Entity);
             }
 
             stale.Clear();
@@ -183,10 +183,11 @@ public sealed class SupporterLampClient : IDisposable
                 applied.Remove(uid);
                 SupporterLampLightRegistry.Remove(uid);
             }
+            return true;
         }
         catch
         {
-            // Packet state remains a fallback. Never make the player-list HUD depend on lamp sync.
+            return false; // Packet state remains a fallback. Never make the player-list HUD depend on lamp sync.
         }
     }
 
@@ -200,13 +201,13 @@ public sealed class SupporterLampClient : IDisposable
         return hsv;
     }
 
-    private void Apply(string uid, byte[]? hsv)
+    private void Apply(string uid, byte[]? hsv, Vintagestory.API.Common.Entities.Entity? known = null)
     {
         try
         {
-            var entity = string.Equals(api.World.Player?.PlayerUID, uid, StringComparison.OrdinalIgnoreCase)
+            var entity = known ?? (string.Equals(api.World.Player?.PlayerUID, uid, StringComparison.OrdinalIgnoreCase)
                 ? api.World.Player?.Entity
-                : api.World.PlayerByUid(uid)?.Entity;
+                : api.World.PlayerByUid(uid)?.Entity);
             if (hsv == null)
             {
                 applied.Remove(uid);

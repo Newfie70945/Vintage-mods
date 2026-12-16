@@ -194,7 +194,7 @@ public sealed class ChatGuardService : IDisposable
 
         if (config.Mentions.Enabled)
         {
-            int mentions = MentionRegex.Matches(body).Count;
+            int mentions = MentionRegex.Count(body);
             if (mentions > config.Mentions.MaxMentions)
                 return ApplyViolation(player, channelId, body, "MentionSpam", config.Mentions, $"Message contained {mentions} mentions; limit is {config.Mentions.MaxMentions}.", source);
         }
@@ -202,18 +202,19 @@ public sealed class ChatGuardService : IDisposable
         if (config.Caps.Enabled && IsExcessiveCaps(body, out int uppercasePercent, out int letters))
             return ApplyViolation(player, channelId, body, "Caps", config.Caps, $"Uppercase ratio {uppercasePercent}% across {letters} letters; limit is {config.Caps.MaxUppercasePercent}%.", source);
 
+        if (!config.Repeat.Enabled && !config.Spam.Enabled) return Allow();
+        long repeatCutoff = now - config.Repeat.WindowSeconds * 1000L;
+        long spamCutoff = now - config.Spam.WindowSeconds * 1000L;
+        var (repeats, count) = ChatSample.CountWindow(history,
+            config.Repeat.Enabled ? normalized : "", repeatCutoff, spamCutoff);
         if (config.Repeat.Enabled)
         {
-            long cutoff = now - config.Repeat.WindowSeconds * 1000L;
-            int repeats = history.Count(s => s.TimestampUtcMs >= cutoff && s.Normalized == normalized && normalized.Length > 0);
             if (repeats >= config.Repeat.MaxRepeats)
                 return ApplyViolation(player, channelId, body, "Repeat", config.Repeat, $"Repeated the same message {repeats} times within {config.Repeat.WindowSeconds}s.", source);
         }
 
         if (config.Spam.Enabled)
         {
-            long cutoff = now - config.Spam.WindowSeconds * 1000L;
-            int count = history.Count(s => s.TimestampUtcMs >= cutoff);
             if (count > config.Spam.MaxMessages)
                 return ApplyViolation(player, channelId, body, "Spam", config.Spam, $"Sent {count} messages within {config.Spam.WindowSeconds}s; limit is {config.Spam.MaxMessages}.", source);
         }
@@ -554,7 +555,7 @@ public sealed class ChatGuardService : IDisposable
         bool linkMatched = TryFindBlockedDomain(body, out string domain);
         Check("Link", config.Links, linkMatched,
             linkMatched ? $"Domain '{domain}' is not allowed." : "No unapproved domain matched.");
-        int mentions = MentionRegex.Matches(body).Count;
+        int mentions = MentionRegex.Count(body);
         Check("MentionSpam", config.Mentions, mentions > config.Mentions.MaxMentions,
             $"Mentions {mentions}/{config.Mentions.MaxMentions}.");
         bool capsMatched = IsExcessiveCaps(body, out int upperPct, out int letters);
@@ -566,9 +567,10 @@ public sealed class ChatGuardService : IDisposable
         if (player != null && samples.TryGetValue(player.PlayerUID, out var history))
         {
             long repeatCutoff = now - config.Repeat.WindowSeconds * 1000L;
-            repeats += history.Count(s => s.TimestampUtcMs >= repeatCutoff && s.Normalized == normalized && normalized.Length > 0);
             long spamCutoff = now - config.Spam.WindowSeconds * 1000L;
-            spamCount += history.Count(s => s.TimestampUtcMs >= spamCutoff);
+            var counts = ChatSample.CountWindow(history, normalized, repeatCutoff, spamCutoff);
+            repeats += counts.Repeats;
+            spamCount += counts.Messages;
         }
         Check("Repeat", config.Repeat, player != null && repeats >= config.Repeat.MaxRepeats,
             player == null ? "Supply an online player to test live repeat history." : $"Hypothetical repeat count {repeats}/{config.Repeat.MaxRepeats} in {config.Repeat.WindowSeconds}s.");
@@ -1140,7 +1142,7 @@ public sealed class ChatGuardService : IDisposable
         if (now - lastSamplePrune < 60_000) return;
         lastSamplePrune = now;
         long cutoff = now - Math.Max(10, Math.Max(config.Spam.WindowSeconds, config.Repeat.WindowSeconds) + 5) * 1000L;
-        foreach (var entry in samples.ToArray())
+        foreach (var entry in samples)
         {
             while (entry.Value.Count > 0 && entry.Value.Peek().TimestampUtcMs < cutoff) entry.Value.Dequeue();
             if (entry.Value.Count == 0) samples.Remove(entry.Key);
@@ -1152,7 +1154,7 @@ public sealed class ChatGuardService : IDisposable
         int maxWindow = Math.Max(config.Spam.WindowSeconds, config.Repeat.WindowSeconds);
         long cutoff = now - Math.Max(10, maxWindow + 5) * 1000L;
         while (queue.Count > 0 && queue.Peek().TimestampUtcMs < cutoff) queue.Dequeue();
-        queue.Enqueue(new ChatSample { TimestampUtcMs = now, Normalized = normalized });
+        queue.Enqueue(new ChatSample(now, normalized));
         while (queue.Count > 100) queue.Dequeue();
     }
 
@@ -1302,7 +1304,8 @@ public sealed class ChatGuardService : IDisposable
     private void CleanupDecisionCache(long now)
     {
         if (recentDecisions.Count < 128) return;
-        foreach (string key in recentDecisions.Where(x => now - x.Value.CreatedUtcMs > 1000).Select(x => x.Key).ToList()) recentDecisions.Remove(key);
+        foreach (var entry in recentDecisions)
+            if (now - entry.Value.CreatedUtcMs > 1000) recentDecisions.Remove(entry.Key);
         if (recentDecisions.Count > 256)
         {
             foreach (string key in recentDecisions.OrderBy(x => x.Value.CreatedUtcMs).Take(recentDecisions.Count - 192).Select(x => x.Key).ToList()) recentDecisions.Remove(key);

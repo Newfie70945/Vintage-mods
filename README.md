@@ -10,7 +10,7 @@ Author source for Newfie's Server Essentials Suite and companion modules, mainta
 | ChatGuard | 2.1.6 | [modules/chatguard](modules/chatguard) |
 | Discord Link | 1.0.16 | [modules/discord-link](modules/discord-link) |
 | Player List | 1.1.3 | [modules/player-list](modules/player-list) |
-| Server Optimizer | 0.20.23-preview | [modules/optimizer](modules/optimizer) |
+| Server Optimizer | 1.1.13 | [modules/optimizer](modules/optimizer) |
 
 Suite 1.2.56 adds the admin `/disguise` command and editable role templates. The Optimizer version above is the repository preview. ModDB also lists the separately built [Optimizer 1.1.12](https://mods.vintagestory.at/show/mod/12973).
 

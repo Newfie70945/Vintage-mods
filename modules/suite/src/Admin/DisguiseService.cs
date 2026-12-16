@@ -348,6 +348,7 @@ public sealed class DisguiseService : IDisposable
         if (disposed) return;
         List<KeyValuePair<string, State>> snapshot;
         lock (gate) snapshot = states.ToList();
+        var online = new OnlinePlayerBatch();
         foreach (var pair in snapshot)
         {
             try
@@ -356,8 +357,7 @@ public sealed class DisguiseService : IDisposable
                 bool current;
                 lock (gate) current = states.TryGetValue(pair.Key, out State? live) && ReferenceEquals(live, pair.Value);
                 if (!current) continue;
-                IServerPlayer? owner = api.World.AllOnlinePlayers.OfType<IServerPlayer>()
-                    .FirstOrDefault(p => string.Equals(p.PlayerUID, pair.Key, StringComparison.OrdinalIgnoreCase));
+                IServerPlayer? owner = admin.FindOnlineByUid(pair.Key) ?? online.Find(api, pair.Key);
                 if (owner?.Entity == null) { RemoveEntityFor(pair.Key); continue; }
                 if (!EntityPositionResolver.TryGetPose(owner.Entity, out double x, out double y, out double z, out int dimension, out float yaw, out _)) continue;
 

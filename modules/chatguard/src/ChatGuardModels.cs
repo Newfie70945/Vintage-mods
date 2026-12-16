@@ -48,12 +48,6 @@ public sealed class ChatGuardDecision
     public string Detail { get; set; } = "";
 }
 
-internal sealed class ChatSample
-{
-    public long TimestampUtcMs { get; init; }
-    public string Normalized { get; init; } = "";
-}
-
 internal sealed class CachedDecision
 {
     public long CreatedUtcMs { get; init; }

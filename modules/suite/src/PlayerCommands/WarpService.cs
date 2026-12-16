@@ -581,9 +581,10 @@ public sealed class WarpService : IDisposable
     {
         if (pendingByUid.Count == 0) return;
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var online = new BlockLogger.Services.OnlinePlayerBatch();
         foreach (var pending in pendingByUid.Values.ToArray())
         {
-            var player = OnlineByUid(pending.PlayerUid);
+            var player = online.Find(api, pending.PlayerUid);
             if (player == null)
             {
                 pendingByUid.Remove(pending.PlayerUid);
@@ -795,7 +796,6 @@ public sealed class WarpService : IDisposable
     }
 
     private WarpDefinition? Find(string name) => database.Warps.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-    private IServerPlayer? OnlineByUid(string uid) => api.World.AllOnlinePlayers.OfType<IServerPlayer>().FirstOrDefault(p => p.PlayerUID.Equals(uid, StringComparison.OrdinalIgnoreCase));
     private static string CooldownKey(string uid, string warp) => uid + "\n" + warp;
     private static int EffectiveCooldown(WarpDefinition warp, PlayerCommandConfig cfg) => warp.CooldownSeconds >= 0 ? warp.CooldownSeconds : cfg.WarpDefaultCooldownSeconds;
     private static int EffectiveWarmup(WarpDefinition warp, PlayerCommandConfig cfg) => warp.WarmupSeconds >= 0 ? warp.WarmupSeconds : cfg.WarpDefaultWarmupSeconds;
