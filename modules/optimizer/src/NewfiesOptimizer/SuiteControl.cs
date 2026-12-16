@@ -14,7 +14,7 @@ public sealed partial class OptimizerMod
         available = true, protocol = 1, version = typeof(OptimizerMod).Assembly.GetName().Version?.ToString(3) ?? "unknown", success = true,
         profiling = profiler?.IsRunning ?? false,
         captureAvailable = profiler?.Session != null,
-        capabilities = new[] { "dropped-item-clumping", "emotion-search-reuse", "temperature-animation-checks", "crafting-candidate-dedup", "barrel-recipe-memo", "block-update-diagnostics", "scoped-traversal", "entity-query-scratch", "shapeless-recipe-helpers", "capture-clear", "entity-search-reuse", "physics-packet-list-reuse", "despawn-packet-projection", "entity-distance-policies", "waypoint-node-pooling", "attribute-noop-skip" },
+        capabilities = new[] { "dropped-item-clumping", "emotion-search-reuse", "temperature-animation-checks", "crafting-candidate-dedup", "barrel-recipe-memo", "block-update-diagnostics", "scoped-traversal", "entity-query-scratch", "shapeless-recipe-helpers", "capture-clear", "module-reapply", "entity-search-reuse", "physics-packet-list-reuse", "despawn-packet-projection", "entity-distance-policies", "waypoint-node-pooling", "attribute-noop-skip" },
         settings = currentConfig == null ? null : new {
             droppedItemClumping=currentConfig.EngineOptimizations.DroppedItemClumping,
             idleFirepitFastPath = currentConfig.EngineOptimizations.IdleFirepitFastPath,
@@ -86,7 +86,11 @@ public sealed partial class OptimizerMod
             switch(tree.GetString("operation","get"))
             {
                 case "get": break;
-                case "set": ApplySettings(tree.GetString("settings","{}")); message="Settings saved and engine modules reapplied. Check actual module states below."; break;
+                case "set": message = ApplySettings(tree.GetString("settings","{}")); break;
+                case "reapply":
+                    ReapplyModules(RequireEditableConfig());
+                    message = "Current settings reapplied. Check actual module states below.";
+                    break;
                 case "profile-start": message=profiler?.Start() ?? "Profiler unavailable."; success=profiler?.IsRunning==true; break;
                 case "profile-stop": message=profiler?.Stop() ?? "Profiler unavailable."; break;
                 case "export": message=profiler?.QueueExport() ?? "Profiler unavailable."; break;
@@ -114,11 +118,11 @@ public sealed partial class OptimizerMod
         return list.ToArray();
     }
     // Called synchronously on the game thread by the authenticated Suite bridge.
-    private void ApplySettings(string json)
+    private string ApplySettings(string json)
     {
-        if(api == null || currentConfig == null) throw new InvalidOperationException("Optimizer configuration is unavailable; inspect the server log.");
-        if(profiler?.IsRunning == true) throw new InvalidOperationException("Stop the optimizer capture before changing modules.");
-        var candidate = JsonSerializer.Deserialize<OptimizerConfig>(JsonSerializer.Serialize(currentConfig))!;
+        var config = RequireEditableConfig();
+        string previous = JsonSerializer.Serialize(config);
+        var candidate = JsonSerializer.Deserialize<OptimizerConfig>(previous)!;
         using var doc=JsonDocument.Parse(json);
         if(doc.RootElement.ValueKind != JsonValueKind.Object) throw new ArgumentException("Settings must be an object.");
         foreach(var item in doc.RootElement.EnumerateObject())
@@ -202,14 +206,48 @@ public sealed partial class OptimizerMod
             }
         }
         candidate.Normalize();
+        if (string.Equals(previous, JsonSerializer.Serialize(candidate), StringComparison.Ordinal))
+            return "Settings already match the saved configuration.";
+
         // Persist before touching active patches. A storage failure leaves the runtime unchanged.
-        api.StoreModConfig(candidate,"optimizer.json");
-        droppedItems?.Dispose(); droppedItems=null;
-        optimizations?.Dispose(); optimizations=null;
-        currentConfig.Enabled=candidate.Enabled;
-        currentConfig.EngineOptimizations=candidate.EngineOptimizations;
-        currentConfig.Compatibility.SafeMode=candidate.Compatibility.SafeMode;
-        try { optimizations=new(api,currentConfig); StartDroppedItems(); }
-        finally { if(profiler != null) { profiler.ExternalModules=CurrentModules; profiler.ExternalCounters=CurrentCounters; } }
+        api!.StoreModConfig(candidate, "optimizer.json");
+        ReapplyModules(config, candidate);
+        return "Settings saved and engine modules reapplied. Check actual module states below.";
+    }
+
+    private OptimizerConfig RequireEditableConfig()
+    {
+        if (api is null || currentConfig is null)
+            throw new InvalidOperationException("Optimizer configuration is unavailable; inspect the server log.");
+        if (profiler?.IsRunning == true)
+            throw new InvalidOperationException("Stop the optimizer capture before changing modules.");
+        return currentConfig;
+    }
+
+    private void ReapplyModules(OptimizerConfig config, OptimizerConfig? saved = null)
+    {
+        droppedItems?.Dispose();
+        droppedItems = null;
+        optimizations?.Dispose();
+        optimizations = null;
+        if (saved is not null)
+        {
+            config.Enabled = saved.Enabled;
+            config.EngineOptimizations = saved.EngineOptimizations;
+            config.Compatibility.SafeMode = saved.Compatibility.SafeMode;
+        }
+        try
+        {
+            optimizations = new(api!, config);
+            StartDroppedItems();
+        }
+        finally
+        {
+            if (profiler != null)
+            {
+                profiler.ExternalModules = CurrentModules;
+                profiler.ExternalCounters = CurrentCounters;
+            }
+        }
     }
 }

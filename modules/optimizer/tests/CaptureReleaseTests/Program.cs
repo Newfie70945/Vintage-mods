@@ -5,6 +5,7 @@ using NewfiesOptimizer;
 string game=Environment.GetEnvironmentVariable("VINTAGE_STORY")!;
 AssemblyLoadContext.Default.Resolving+=(_,name)=>{foreach(var folder in new[]{game,Path.Combine(game,"Lib"),Path.Combine(game,"Mods")}){var path=Path.Combine(folder,name.Name+".dll");if(File.Exists(path))return AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path));}return null;};
 Checks.Run();
+SettingsChecks.Run();
 static class Checks
 {
  [MethodImpl(MethodImplOptions.NoInlining)]public static void Run()
