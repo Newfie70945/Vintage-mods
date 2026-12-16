@@ -23,21 +23,54 @@ public static class ReportExporter
     private static void WriteCsv(TextWriter writer, ProfileReport report)
     {
         writer.Write("timestampUtc,elapsedSeconds,tickCount,effectiveTps,averageTickMs,p95TickMs,processCpuPercent,mainThreadCpuPercent,managedHeapBytes,gcCommittedBytes,gcFragmentedBytes,workingSetBytes,privateMemoryBytes,allocatedBytesDelta,gc0Delta,gc1Delta,gc2Delta,gcPauseMsDelta,players,loadedEntities,loadedChunks,generatingChunkColumns,networkSentBytesDelta,networkReceivedBytesDelta,profilerOwnWorkMs\n");
-        foreach (var s in report.Samples)
+        Span<char> buffer = stackalloc char[64];
+        foreach (var sample in report.Samples)
         {
-            object?[] row = [s.TimestampUtc.ToString("O"), s.ElapsedSeconds, s.TickCount, s.EffectiveTps, s.AverageTickMs, s.P95TickMs,
-                s.ProcessCpuPercent, s.MainThreadCpuPercent, s.ManagedHeapBytes, s.GcCommittedBytes, s.GcFragmentedBytes,
-                s.WorkingSetBytes, s.PrivateMemoryBytes, s.AllocatedBytesDelta, s.Gc0Delta, s.Gc1Delta, s.Gc2Delta,
-                s.GcPauseMsDelta, s.Players, s.LoadedEntities, s.LoadedChunks, s.GeneratingChunkColumns,
-                s.NetworkSentBytesDelta, s.NetworkReceivedBytesDelta, s.ProfilerOwnWorkMs];
-            for (int i = 0; i < row.Length; i++)
-            {
-                if (i > 0) writer.Write(',');
-                writer.Write(Convert.ToString(row[i], CultureInfo.InvariantCulture));
-            }
+            WriteValue(writer, buffer, sample.TimestampUtc, "O");
+            WriteField<double>(writer, buffer, sample.ElapsedSeconds);
+            WriteField<long>(writer, buffer, sample.TickCount);
+            WriteField(writer, buffer, sample.EffectiveTps);
+            WriteField(writer, buffer, sample.AverageTickMs);
+            WriteField(writer, buffer, sample.P95TickMs);
+            WriteField(writer, buffer, sample.ProcessCpuPercent);
+            WriteField(writer, buffer, sample.MainThreadCpuPercent);
+            WriteField(writer, buffer, sample.ManagedHeapBytes);
+            WriteField(writer, buffer, sample.GcCommittedBytes);
+            WriteField(writer, buffer, sample.GcFragmentedBytes);
+            WriteField(writer, buffer, sample.WorkingSetBytes);
+            WriteField(writer, buffer, sample.PrivateMemoryBytes);
+            WriteField(writer, buffer, sample.AllocatedBytesDelta);
+            WriteField(writer, buffer, sample.Gc0Delta);
+            WriteField(writer, buffer, sample.Gc1Delta);
+            WriteField(writer, buffer, sample.Gc2Delta);
+            WriteField(writer, buffer, sample.GcPauseMsDelta);
+            WriteField(writer, buffer, sample.Players);
+            WriteField(writer, buffer, sample.LoadedEntities);
+            WriteField(writer, buffer, sample.LoadedChunks);
+            WriteField(writer, buffer, sample.GeneratingChunkColumns);
+            WriteField(writer, buffer, sample.NetworkSentBytesDelta);
+            WriteField(writer, buffer, sample.NetworkReceivedBytesDelta);
+            WriteField<double>(writer, buffer, sample.ProfilerOwnWorkMs);
             writer.Write('\n');
         }
     }
+
+    private static void WriteField<T>(TextWriter writer, Span<char> buffer, T? value)
+        where T : struct, ISpanFormattable
+    {
+        writer.Write(',');
+        if (value.HasValue) WriteValue(writer, buffer, value.GetValueOrDefault());
+    }
+
+    private static void WriteValue<T>(TextWriter writer, Span<char> buffer, T value, string? format = null)
+        where T : struct, ISpanFormattable
+    {
+        if (value.TryFormat(buffer, out int written, format, CultureInfo.InvariantCulture))
+            writer.Write(buffer[..written]);
+        else
+            writer.Write(value.ToString(format, CultureInfo.InvariantCulture));
+    }
+
     public static void Write(string directory, string stem, ProfileReport report, int keep)
     {
         Directory.CreateDirectory(directory);
