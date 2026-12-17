@@ -1,0 +1,41 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const html=process.env.PANEL_HTML ? require('node:fs').readFileSync(process.env.PANEL_HTML,'utf8') : require('./embedded_page.cjs')();
+(async()=>{
+  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
+  try {
+    const page=await browser.newPage(), errors=[];
+    page.setDefaultTimeout(8000);
+    page.on('pageerror',e=>errors.push(e.message));
+    let loggedIn=false, cookies=false;
+    await page.route('**/*',route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path==='/')return route.fulfill({contentType:'text/html',body:html});
+      if(path==='/api/login'){loggedIn=true;return route.fulfill({json:{success:true,csrfToken:'test'}});}
+      return route.fulfill({json:path==='/api/session'?{authenticated:loggedIn&&cookies,username:'owner',role:'Owner',csrfToken:'test'}:{}});
+    });
+    await page.goto('http://localhost/');
+    async function login(){
+      await page.fill('#loginUser','owner');
+      await page.fill('#loginPass','test');
+      await page.click('#loginForm button[type=submit]');
+    }
+    await login();
+    await page.waitForFunction(()=>document.querySelector('#loginError').textContent.includes('session cookie'));
+    assert.equal(await page.isVisible('#app'),false);
+    cookies=true;
+    await login();
+    await page.waitForSelector('#app');
+    const rules=await page.evaluate(()=>{
+      applySimpleAntiCheatEnforcement();
+      const setup=collectAntiCheatConsequences();
+      addAntiCheatPreset('forbidden-kick');
+      return [setup,collectAntiCheatConsequences().at(-1)];
+    });
+    assert.equal(rules[0].find(x=>x.triggerValue==='FORBIDDEN_MOD').action,'Log');
+    assert.equal(rules[1].triggerValue,'FORBIDDEN_MOD');
+    assert.equal(rules[1].action,'Kick');
+    assert.deepEqual(errors,[]);
+    console.log('PASS rejected cookie, login recovery, ID log and kick policies');
+  } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

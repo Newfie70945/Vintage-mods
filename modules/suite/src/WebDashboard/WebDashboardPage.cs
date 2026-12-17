@@ -4232,6 +4232,7 @@ __NSS_RETENTION_HTML__
         <button id="acBlacklistRefreshAll" class="primary">Update All Fingerprints from DB</button>
         <div class="spacer"></div><span id="acRequiredMods" class="small"></span>
       </div>
+      <div class="compactNote">Listing a mod detects it. To disconnect players, add Forbidden ID → Kick under Enforcement and save the rules. The gimap entry also covers gimapcore.</div>
       <div id="acSimilarityState" class="small" style="margin:8px 0 10px"></div>
       <div class="tableWrap dataScrollTall"><table><thead><tr><th>Forbidden Mod ID</th><th>Fingerprint Sources</th><th>Package SHA-256</th><th>Normalized Content SHA-256</th><th style="width:330px">Action</th></tr></thead><tbody id="acBlacklistRows"><tr><td colspan="5" class="muted">No blacklist loaded yet.</td></tr></tbody></table></div>
       <div id="acManualFingerprintEditor" class="card" style="display:none;margin-top:12px">
@@ -4262,6 +4263,7 @@ __NSS_RETENTION_HTML__
     <div class="card perfSection">
       <div class="cardHeader"><div><h3>Quick Enforcement Setup</h3><div class="small">Configure the common enforcement values here, then fine-tune the generated rules below only if needed.</div></div><div class="spacer"></div><button id="acSimpleApply" class="primary">Apply to Rule Editor</button></div>
       <div class="grid" style="margin-top:10px">
+        <div class="field"><label>Forbidden mod ID</label><select id="acSimpleForbiddenIdAction"><option value="Log">Log only</option><option value="Kick">Kick</option></select></div>
         <div class="field"><label>Forbidden fingerprint</label><select id="acSimpleForbiddenAction"><option value="Log">Log only</option><option value="Kick" selected>Kick</option><option value="TempBan">Temporary ban</option></select></div>
         <div class="field"><label>Missing required client</label><select id="acSimpleMissingAction"><option value="Log">Log only</option><option value="Kick" selected>Kick</option></select></div>
         <div class="field"><label>Suspicious status</label><select id="acSimpleSuspiciousAction"><option value="Log">Log only</option><option value="Freeze" selected>Freeze for review</option><option value="Kick">Kick</option></select></div>
@@ -4278,7 +4280,7 @@ __NSS_RETENTION_HTML__
       <div class="compactNote">Rules can match a finding code, player status, or minimum risk score, then Log, Kick, Temporarily Ban, or Freeze. Kick and timed-ban actions send the expanded reason before disconnecting. When Require Client is enabled, CLIENT_MISSING enters a recovery window after the hello grace period and is disconnected only after that recovery delay; a CLIENT_MISSING Kick rule can override the default player-facing message. Disruptive actions fire once per connection for the same matching evidence.</div>
       <div class="policyPresetBar">
         <span class="small" style="align-self:center"><b>Quick policy presets:</b></span>
-        <button data-ac-preset="forbidden-log">Forbidden mod → Log</button>
+        <button data-ac-preset="forbidden-log">Forbidden ID → Log</button><button data-ac-preset="forbidden-kick">Forbidden ID → Kick</button><button data-ac-preset="fingerprint-log">Forbidden fingerprint → Log</button>
         <button data-ac-preset="missing-kick">Missing client → Kick</button>
         <button data-ac-preset="suspicious-freeze">Suspicious → Freeze 10m</button><button data-ac-preset="highrisk-kick">Risk ≥ 80 → Kick</button>
       </div>
@@ -6672,7 +6674,9 @@ function releaseDashboardGetSlot(){
   if(next){activeDashboardGets++;next();}
 }
 
+let authGeneration=0;
 async function apiCore(path, options={}) {
+  const generation=authGeneration;
   options=Object.assign({},options);
   options.headers = Object.assign({'Accept':'application/json'}, options.headers || {});
   if (options.method && options.method !== 'GET') {
@@ -6699,7 +6703,7 @@ async function apiCore(path, options={}) {
     markConnection(true);
     let data={};
     try{data=await r.json();}catch(e){if(options.signal?.aborted)throw e;if(r.ok&&r.status!==204&&String(options.method||'GET').toUpperCase()==='GET')throw new Error('Invalid JSON response; refresh to retry.');}
-    if(r.status===401){showLogin();throw new Error('Authentication required');}
+    if(r.status===401){if(path!=='/api/login'&&generation===authGeneration)showLogin();throw new Error(data.error||data.message||'Authentication required');}
     if(!r.ok){const error=new Error(data.error||data.message||`HTTP ${r.status}`);error.status=r.status;throw error;}
     recordPerformanceResponse(path,null);
     return data;
@@ -6726,13 +6730,17 @@ function api(path, options={}) {
 
   // Coalesce identical GETs already in flight so two UI components asking for the
   // same snapshot do not consume two server workers.
-  const key=path;
+  const generation=authGeneration;
+  const key=generation+path;
   const existing=inFlightDashboardGets.get(key);
   if(existing)return existing;
 
   const request=(async()=>{
     await acquireDashboardGetSlot();
-    try{return await apiCore(path,options);}
+    try{
+      if(generation!==authGeneration)throw new DOMException('Session changed','AbortError');
+      return await apiCore(path,options);
+    }
     finally{releaseDashboardGetSlot();}
   })();
   inFlightDashboardGets.set(key,request);
@@ -6908,10 +6916,12 @@ function showApp(session) {
 }
 
 async function checkSession() {
+  const generation=authGeneration;
   try{
-    const s=await api('/api/session');
+    const s=await api('/api/session',{cache:'no-store'});
+    if(generation!==authGeneration)return;
     if(s.authenticated)showApp(s);else showLogin();
-  }catch{showLogin();}
+  }catch{if(generation===authGeneration)showLogin();}
 }
 
 $('loginPassToggle')?.addEventListener('click',()=>{
@@ -6926,12 +6936,14 @@ $('loginForm').addEventListener('submit',async e=>{
   const error=$('loginError');
   error.textContent=""; error.classList.remove('loginErrorActive');
   setLoginBusy(true);
+  ++authGeneration;
   try{
-    const data=await api('/api/login',{
+    await api('/api/login',{
       method:'POST',
       body:JSON.stringify({username:$('loginUser').value,password:$('loginPass').value})
     });
-    csrfToken=data.csrfToken||"";
+    const data=await apiCore('/api/session',{cache:'no-store'});
+    if(!data.authenticated)throw new Error('Login succeeded but the session cookie was not returned. Check browser cookies, HTTPS and reverse proxy settings.');
     $('loginPass').value=""; $('loginPass').type='password';
     await playLoginSuccess();
     showApp(data);
@@ -6940,6 +6952,7 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 
 $('logoutBtn').onclick=async()=>{
+  ++authGeneration;
   try{await api('/api/logout',{method:'POST',body:'{}'});}catch{}
   showLogin();
 };
@@ -14858,6 +14871,7 @@ function applySimpleAntiCheatEnforcement(){
   const duration=String($('acSimpleDuration')?.value||'2h').trim()||'2h';
   const now=Date.now();
   const rules=[
+    {id:`simple-forbidden-id-${now}`,name:'Forbidden mod ID',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',subject:'',action:$('acSimpleForbiddenIdAction').value,duration,message:'Forbidden client mod: {subject}.'},
     {id:`simple-forbidden-${now}`,name:'Exact forbidden client fingerprint',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD_FINGERPRINT',subject:'',action:forbidden,duration,message:'Forbidden client modification detected: {subject} ({code}).'},
     {id:`simple-forbidden-assembly-${now}`,name:'Exact forbidden assembly fingerprint',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_ASSEMBLY_FINGERPRINT',subject:'',action:forbidden,duration,message:'Forbidden client assembly fingerprint detected: {subject} ({code}).'},
     {id:`simple-missing-${now}`,name:'Required Client Integrity missing',enabled:true,triggerType:'FindingCode',triggerValue:'CLIENT_MISSING',subject:'',action:missing,duration,message:"Newfie's Client Integrity is required to play on this server."},
@@ -14874,8 +14888,12 @@ function applySimpleAntiCheatEnforcement(){
 }
 
 function addAntiCheatPreset(kind){
+  if(currentSessionRole==='ReadOnly')return;
+  if(document.querySelector("#acConsequenceRows tr[data-ac-rule]"))antiCheatConsequenceRules=collectAntiCheatConsequences();
   const presets={
-    'forbidden-log':{name:'Forbidden mod detected',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD_FINGERPRINT',subject:'',action:'Log',duration:'30m',message:'Forbidden client mod detected for {player}: {subject} ({code}).'},
+    'forbidden-log':{name:'Forbidden mod ID',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',subject:'',action:'Log',duration:'30m',message:'Forbidden client mod: {subject}.'},
+    'forbidden-kick':{name:'Forbidden mod ID',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',subject:'',action:'Kick',duration:'30m',message:'Remove the forbidden mod {subject} before reconnecting.'},
+    'fingerprint-log':{name:'Forbidden mod detected',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD_FINGERPRINT',subject:'',action:'Log',duration:'30m',message:'Forbidden client mod detected for {player}: {subject} ({code}).'},
     'missing-kick':{name:'Client required',enabled:true,triggerType:'FindingCode',triggerValue:'CLIENT_MISSING',subject:'',action:'Kick',duration:'30m',message:"Newfie's Client Integrity is required to play on this server."},
     'suspicious-freeze':{name:'Suspicious player review',enabled:true,triggerType:'Status',triggerValue:'Suspicious',subject:'',action:'Freeze',duration:'10m',message:'Your client integrity state requires staff review. Risk: {risk}.'},
     'highrisk-kick':{name:'Very high risk kick',enabled:true,triggerType:'RiskScore',triggerValue:'80',subject:'',action:'Kick',duration:'30m',message:'Anti-Cheat enforcement triggered at risk {risk}. Finding: {code}. Contact staff if you believe this is an error.'}
@@ -14895,7 +14913,7 @@ function renderAntiCheatConsequences(){
   $('acConsequenceAdd').disabled=ro;
   $('acConsequenceSave').disabled=ro;
   $('acConsequenceApplyCurrent').disabled=ro;
-  ['acSimpleForbiddenAction','acSimpleMissingAction','acSimpleSuspiciousAction','acSimpleKickRisk','acSimpleBanRisk','acSimpleDuration','acSimpleEnableRiskBan','acSimpleApply'].forEach(id=>{const e=$(id);if(e)e.disabled=ro;});
+  ['acSimpleForbiddenIdAction','acSimpleForbiddenAction','acSimpleMissingAction','acSimpleSuspiciousAction','acSimpleKickRisk','acSimpleBanRisk','acSimpleDuration','acSimpleEnableRiskBan','acSimpleApply'].forEach(id=>{const e=$(id);if(e)e.disabled=ro;});
   const dis=ro?' disabled':'';
   $('acConsequenceRows').innerHTML=antiCheatConsequenceRules.length?antiCheatConsequenceRules.map((r,i)=>`<tr data-ac-rule="${i}">
     <td><input data-field="enabled" type="checkbox"${r.enabled!==false?' checked':''}${dis}></td>

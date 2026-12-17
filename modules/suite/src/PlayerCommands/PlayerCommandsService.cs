@@ -906,6 +906,7 @@ public sealed class PlayerCommandsService : IDisposable
                     Reply(player, groupId, $"Starter kit item '{item.Code}' is no longer available on this server.", false);
                     return;
                 }
+                StarterKitFreshness.Rebase(stack.Attributes, api.World.Calendar.TotalHours);
             }
             catch
             {
