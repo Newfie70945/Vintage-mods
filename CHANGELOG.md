@@ -6,7 +6,8 @@
 - Starter kits preserve the captured age of food until claim. Normal spoilage resumes after delivery.
 - Anti-Cheat recognizes gimapcore under gimap, separates mod ID actions from fingerprint actions and supports copying full hashes. The verifier accepts game-generated IDs and trailing commas while retaining exact fingerprint checks.
 - Optimizer checks both barrel stacks for persistent and temporary attribute changes, falls back to native scans above 4 KiB, and adds optional adaptive block simulation budgets. The paired Suite binary is recognized for OreShield compatibility.
-- See [installation and verification notes](docs/PANEL-KITS-HOTFIX.md). Companion versions remain unchanged.
+- Ignore late diagnostic download responses after a new login. Warn before discarding unsaved rule edits. Match gimapcore for forbidden ID rules scoped to gimap. Adaptive scheduling uses the configured server tick interval.
+- Version-only updates for AntiCheat Client 1.1.30, ChatGuard 2.1.7, Discord Link 1.0.17 and Player List 1.1.4. MOTD remains at 2.1.8. See [installation and verification notes](docs/PANEL-KITS-HOTFIX.md).
 
 ## Server Essentials Suite 1.2.56 · ms11-admin-tools1
 

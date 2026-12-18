@@ -37,6 +37,16 @@ foreach(string id in new[]{"gimap","gimapcore","SubtleParticlesPlus","smithingma
     var mods=Array.CreateInstance(dto,1);
     mods.SetValue(client,0);
     var result=(ITuple)evalType.GetMethod("Evaluate")!.Invoke(eval,[mods,null,null,null,null,null,null])!;
+    dynamic scanSession=Activator.CreateInstance(mod.GetType("BlockLogger.AntiCheat.AntiCheatSession",true)!)!;
+    dynamic rule=Activator.CreateInstance(mod.GetType("BlockLogger.AntiCheat.AntiCheatConsequenceRule",true)!)!;
+    scanSession.Findings=(dynamic)result[2]!;
+    rule.Subject="gimap";
+    rule.TriggerType="FindingCode";
+    rule.TriggerValue="FORBIDDEN_MOD";
+    rule.Action="Kick";
+    var match=mod.GetType("BlockLogger.AntiCheat.AntiCheatService",true)!.GetMethod("MatchConsequence",BindingFlags.Static|BindingFlags.NonPublic)!;
+    var decision=(ITuple)match.Invoke(null,[(object)rule,(object)scanSession])!;
+    Check((bool)decision[0]! == (id is "gimap" or "gimapcore"),"subject rule for "+id);
     var findings=((System.Collections.IEnumerable)result[2]!).Cast<dynamic>();
     Check(findings.Any(f=>f.Code=="FORBIDDEN_MOD" && f.Subject==id)==(id!="gimapcoreextra"),id);
 }

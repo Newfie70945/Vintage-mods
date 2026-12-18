@@ -48,6 +48,20 @@ const html=process.env.PANEL_HTML ? require('node:fs').readFileSync(process.env.
     assert.match(policy.label,/Saved ID rule: Log/);
     assert.deepEqual(policy.copied,['a'.repeat(64),'b'.repeat(64)]);
     assert.equal(policy.draft,'Kick');
+    assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
+    await page.evaluate(async()=>{
+      const old=window.fetch;
+      let finish;
+      window.fetch=(url,...args)=>url==='/api/performance/bundle'?new Promise(resolve=>finish=resolve):old(url,...args);
+      const pending=downloadPerformanceBundle();
+      await document.querySelector('#logoutBtn').onclick();
+      window.fetch=old;
+      window.deliver=async()=>{finish(new Response('',{status:401}));await pending;return document.querySelector('#app').style.display};
+    });
+    await login();
+    await page.waitForSelector('#app');
+    assert.equal(await page.evaluate(()=>window.deliver()),'block','old diagnostic failure must leave the new login active');
+    assert.equal(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
     assert.deepEqual(errors,[]);
     console.log('PASS rejected cookie, login recovery, ID log and kick policies');
   } finally {await browser.close();}

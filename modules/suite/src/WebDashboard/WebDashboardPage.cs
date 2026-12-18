@@ -2694,7 +2694,7 @@ __NSS_RETENTION_HTML__
             <label>Block simulation soft budget <input type="number" id="nosBlockSimulationBudgetMs" min="1" max="20" step="1"> ms</label>
             <label><input type="checkbox" id="nosBlockSimulationAdaptiveBudget"> Allow extra block work when recent ticks are fast</label>
             <label>Adaptive ceiling <input type="number" id="nosBlockSimulationAdaptiveMaximumMs" min="1" max="20" step="1"> ms</label>
-            <div class="small">Requires the block budget above. Set the ceiling above the base budget to use up to half the previous tick’s spare time at 30 TPS.</div>
+            <div class="small">Requires the block budget above. Set the ceiling above the base budget to use up to half the previous tick’s spare time using the configured server tick interval.</div>
             <div class="small">Off by default. Delays queued block simulation without dropping work. One slow callback can exceed the budget. Queue pressure above 8,192 entries restores stock processing; inspect actual state and counters.</div>
             <label><input type="checkbox" id="nosBarrelMatchCountGuard"> Reject impossible barrel input counts (experimental)</label>
             <label><input type="checkbox" id="nosBarrelRecipeMemo"> Skip repeated recipe scans in unchanged storage barrels (experimental)</label>
@@ -4266,7 +4266,7 @@ __NSS_RETENTION_HTML__
     <div class="card perfSection">
       <div class="cardHeader"><div><h3>Quick Enforcement Setup</h3><div class="small">Configure the common enforcement values here, then fine-tune the generated rules below only if needed.</div></div><div class="spacer"></div><button id="acSimpleApply" class="primary">Apply to Rule Editor</button></div>
       <div class="grid" style="margin-top:10px">
-        <div class="field"><label>Forbidden mod ID</label><select id="acSimpleForbiddenIdAction"><option value="Log">Log only</option><option value="Kick">Kick</option></select></div>
+        <div class="field"><label for="acSimpleForbiddenIdAction">Forbidden mod ID</label><select id="acSimpleForbiddenIdAction"><option value="Log">Log only</option><option value="Kick">Kick</option></select><div class="small">Log only records ID matches. Choose Kick to disconnect on an ID match. Fingerprint and risk rules are separate.</div></div>
         <div class="field"><label>Forbidden fingerprint</label><select id="acSimpleForbiddenAction"><option value="Log">Log only</option><option value="Kick" selected>Kick</option><option value="TempBan">Temporary ban</option></select></div>
         <div class="field"><label>Missing required client</label><select id="acSimpleMissingAction"><option value="Log">Log only</option><option value="Kick" selected>Kick</option></select></div>
         <div class="field"><label>Suspicious status</label><select id="acSimpleSuspiciousAction"><option value="Log">Log only</option><option value="Freeze" selected>Freeze for review</option><option value="Kick">Kick</option></select></div>
@@ -9617,10 +9617,12 @@ async function loadPerformanceEnvironment(showLoading=true,preloaded=null){
 }
 
 async function downloadPerformanceBundle(){
+  const generation=authGeneration;
   const btn=$('perfDownloadBundle');
   btn.disabled=true;
   try{
     const r=await fetch('/api/performance/bundle',{headers:{'Accept':'application/zip'}});
+    if(generation!==authGeneration)return;
     if(r.status===401){showLogin();throw new Error('Authentication required');}
     if(!r.ok){
       let message=`HTTP ${r.status}`;
@@ -9628,6 +9630,7 @@ async function downloadPerformanceBundle(){
       throw new Error(message);
     }
     const blob=await r.blob();
+    if(generation!==authGeneration)return;
     const disposition=r.headers.get('Content-Disposition')||'';
     const match=/filename="([^"]+)"/.exec(disposition);
     const name=match?match[1]:`newfies-diagnostics-${new Date().toISOString().replace(/[:.]/g,'-')}.zip`;
@@ -9636,7 +9639,7 @@ async function downloadPerformanceBundle(){
     setTimeout(()=>URL.revokeObjectURL(url),1200);
     toast('Diagnostic Bundle v2 downloaded.','success');
   }catch(e){
-    toast(e.message,'error');
+    if(generation===authGeneration)toast(e.message,'error');
   }finally{
     btn.disabled=false;
   }
@@ -13490,13 +13493,18 @@ let antiCheatForbiddenMods=new Set();
 let antiCheatRequiredMods=new Set();
 let antiCheatConsequenceRules=[];
 let policyDraft=false;
+window.addEventListener('beforeunload',event=>{
+  if(!policyDraft)return;
+  event.preventDefault();
+  event.returnValue=true;
+});
 function markPolicyDraft(){
   policyDraft=true;
   $('acConsequenceState').textContent='Unsaved edits — review and Save Rules';
 }
 function idPolicyLabel(rules,id){
   const actions=rules.filter(r=>r.enabled!==false&&r.triggerType==='FindingCode'&&
-    String(r.triggerValue).toUpperCase()==='FORBIDDEN_MOD'&&(!r.subject||r.subject.toLowerCase()===id.toLowerCase())).map(r=>r.action);
+    String(r.triggerValue).toUpperCase()==='FORBIDDEN_MOD'&&(!r.subject||r.subject.toLowerCase()===id.toLowerCase()||(id==='gimapcore'&&r.subject.toLowerCase()==='gimap'))).map(r=>r.action);
   return actions.length?[...new Set(actions)].join(' + '):'Detection only';
 }
 let antiCheatPacketGuard={};
@@ -14888,6 +14896,7 @@ async function setAntiCheatBuildLock(enabled){
 
 function applySimpleAntiCheatEnforcement(){
   if(currentSessionRole==='ReadOnly'){toast('Read-only sessions cannot change Anti-Cheat enforcement.','error');return;}
+  if(policyDraft&&!confirm('Replace unsaved enforcement edits with the quick setup?'))return;
   const forbidden=String($('acSimpleForbiddenAction')?.value||'Kick');
   const missing=String($('acSimpleMissingAction')?.value||'Kick');
   const suspicious=String($('acSimpleSuspiciousAction')?.value||'Freeze');
@@ -14907,6 +14916,8 @@ function applySimpleAntiCheatEnforcement(){
   if($('acSimpleEnableRiskBan')?.checked){
     rules.push({id:`simple-riskban-${now}`,name:`Critical risk ≥ ${banRisk}`,enabled:true,triggerType:'RiskAtLeast',triggerValue:String(banRisk),subject:'',action:'TempBan',duration,message:'Critical Anti-Cheat risk {risk}. Finding: {code}. Temporary restriction: {duration}.'});
   }
+  if(rules[0].action==='Log' && antiCheatConsequenceRules.some(r=>r.enabled!==false&&r.triggerType==='FindingCode'&&String(r.triggerValue).toUpperCase()==='FORBIDDEN_MOD'&&r.action!=='Log') &&
+    !confirm('This setup replaces existing forbidden ID actions with logging only. Continue?'))return;
   antiCheatConsequenceRules=rules;
   renderAntiCheatConsequences();markPolicyDraft();
   $('acConsequenceState').textContent=`${rules.length} generated rule${rules.length===1?'':'s'} — review then Save Rules`;

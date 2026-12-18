@@ -15,15 +15,17 @@ public static class BlockSimulationBudget
     private static int budgetMs=5;
     private static int adaptiveCeiling;
     [ThreadStatic] private static long lastPass;
-    public static void SetAdaptive(bool active, int ceiling)
+    private static double targetMs;
+    public static void SetAdaptive(bool active, int ceiling, double tickMs)
     {
-        Volatile.Write(ref adaptiveCeiling,active ? Math.Clamp(ceiling,1,20) : 0);
+        Volatile.Write(ref targetMs,tickMs);
+        Volatile.Write(ref adaptiveCeiling,active && double.IsFinite(tickMs) && tickMs>0 ? Math.Clamp(ceiling,1,20) : 0);
         lastPass=0;
     }
     // Grant at most half the headroom from the previous pass interval.
-    internal static double EffectiveBudget(int baseline,int ceiling,double intervalMs) =>
-        ceiling<=baseline || intervalMs<=0 || intervalMs>=1000d/30
-            ? baseline : Math.Min(ceiling,baseline+(1000d/30-intervalMs)/2);
+    internal static double EffectiveBudget(int baseline,int ceiling,double intervalMs,double tickMs) =>
+        ceiling<=baseline || intervalMs<=0 || intervalMs>=tickMs
+            ? baseline : Math.Min(ceiling,baseline+(tickMs-intervalMs)/2);
     private static int pressureFallback;
     public static bool PressureFallback => Volatile.Read(ref pressureFallback)!=0;
     private static long deferred, failures, passes, queueDepth, peakQueue;
@@ -53,7 +55,7 @@ public static class BlockSimulationBudget
             int ceiling=Volatile.Read(ref adaptiveCeiling);
             double interval=ceiling>0 && lastPass!=0 && !__state.Active
                 ? Stopwatch.GetElapsedTime(lastPass,current.Start).TotalMilliseconds : 0;
-            current.Limit=EffectiveBudget(Volatile.Read(ref budgetMs),ceiling,interval);
+            current.Limit=EffectiveBudget(Volatile.Read(ref budgetMs),ceiling,interval,Volatile.Read(ref targetMs));
             if(!__state.Active)lastPass=current.Start;
         }
     }

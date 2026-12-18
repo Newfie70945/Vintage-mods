@@ -1,13 +1,24 @@
-# Suite 1.2.57 • ms11-panel-kits2
+# Suite 1.2.57 • ms11-panel-kits3
 
-This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 1.1.14. The five companion ZIPs have not changed since the previous refresh.
+This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 1.1.14. The seven-mod bundle includes AntiCheat Client 1.1.30, ChatGuard 2.1.7, Discord Link 1.0.17, Player List 1.1.4 and MOTD 2.1.8. The first four companions received version updates only. MOTD retains its previous build version.
 
 ## Installation
 
 1. Back up the current mod ZIPs, configuration and world. Stop the server and exit the game before replacing any ZIP.
 2. Extract the outer archive. Replace the previous Suite ZIP on the server and on clients that run the Suite GUI. Remove the old 1.2.56 ZIP.
 3. If you run Optimizer 1.1.13, replace its ZIP on the server with the paired 1.1.14 ZIP. It remains optional. The repository build implements its own barrel checks and adaptive budget. Full parity with the separately built public 1.1.12 has not been established.
-4. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits2. Keep the previous pair for rollback.
+4. If updating AntiCheat Client, coordinate the server and player upgrade to 1.1.30. Servers requiring an exact version may deny older clients. If approved-build locking is active, enroll the new trusted client hash before rollout. Retain your previous trusted build for rollback.
+5. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits3. Keep the previous pair for rollback.
+
+## Client build verification
+
+For servers already using the approved-build lock, the AntiCheat Client 1.1.30 DLL in this bundle has SHA-256 `713bdab72889cf6e8a195814589b7acdeff32cd30e0078fd2c86a19685c97818`. Verify the installed file before adding its hash under Client Build Integrity. Other builds may differ.
+
+## Latest corrections
+
+- Late diagnostic download responses from a previous session no longer interrupt a new login.
+- The WebPanel requests confirmation before leaving with unsaved enforcement edits or replacing those edits through Quick Setup. Browsers may suppress the leave prompt without prior interaction. Save Rules is still required.
+- A forbidden ID rule scoped to gimap also covers gimapcore. The editor warns before replacing an existing disruptive ID action with logging only.
 
 ## WebPanel and Optimizer improvements
 
@@ -16,7 +27,7 @@ This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 
 - Anti-Cheat shows the saved ID rule next to each blacklist entry and preserves unsaved rules through background refreshes. ID rules and fingerprint rules are separate. Unsaved edits do not affect connected players.
 - Copy package and content hashes from the blacklist or approved fingerprints. If clipboard permission is blocked, the browser offers manual copying.
 - Optimizer checks persistent and temporary attributes of both barrel stacks. Changes trigger native recipe checks. Snapshots exceeding 4 KiB fall back to native scans. External mod state still relies on periodic rescans.
-- Adaptive block scheduling is opt-in under Optimizations → Blocks, chunks and saves. Enable the block budget and choose a ceiling above its base. The additional allowance is bounded by half the previous interval’s headroom against 30 TPS. One expensive callback can exceed the soft limit. The native queue fallback remains in place above 8,192 items.
+- Adaptive block scheduling is opt-in under Optimizations → Blocks, chunks and saves. Enable the block budget and choose a ceiling above its base. The additional allowance is bounded by half the previous interval’s headroom against the server’s configured tick interval. The fixed budget is used if that interval is unavailable. One expensive callback can exceed the soft limit. The native queue fallback remains in place above 8,192 items.
 
 ## Checks after upgrading
 

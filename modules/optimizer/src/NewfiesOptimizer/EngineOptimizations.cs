@@ -80,7 +80,13 @@ public sealed class EngineOptimizations : IDisposable
             ()=>CraftingCandidateOptimizations.Dependencies,AccessTools.Method(typeof(CraftingCandidateOptimizations),nameof(CraftingCandidateOptimizations.Prefix)),CraftingCandidateOptimizations.Configure)
             {Transpiler=AccessTools.Method(typeof(CraftingCandidateOptimizations),nameof(CraftingCandidateOptimizations.Transpiler)),Finalizer=AccessTools.Method(typeof(CraftingCandidateOptimizations),nameof(CraftingCandidateOptimizations.Finalizer))});
         BlockSimulationBudget.Configure(false);BlockSimulationBudget.SetBudget(options.BlockSimulationBudgetMs);
-        BlockSimulationBudget.SetAdaptive(options.BlockSimulationAdaptiveBudget,options.BlockSimulationAdaptiveMaximumMs);
+        double tickMs=0;
+        if(options.BlockSimulationAdaptiveBudget)
+        {
+            try { tickMs=api.Server.Config.TickTime; }
+            catch { /* Without a known cadence, keep the fixed budget. */ }
+        }
+        BlockSimulationBudget.SetAdaptive(options.BlockSimulationAdaptiveBudget,options.BlockSimulationAdaptiveMaximumMs,tickMs);
         entries.Add(new("blockSimulationBudget",options.BlockSimulationBudget,()=>BlockSimulationBudget.Target,()=>BlockSimulationBudget.Dependencies,AccessTools.Method(typeof(BlockSimulationBudget),nameof(BlockSimulationBudget.Prefix)),BlockSimulationBudget.Configure){Transpiler=AccessTools.Method(typeof(BlockSimulationBudget),nameof(BlockSimulationBudget.Transpiler)),Finalizer=AccessTools.Method(typeof(BlockSimulationBudget),nameof(BlockSimulationBudget.Finalizer))});
         BarrelCountOptimizations.Configure(false);
         entries.Add(new("barrelMatchCountGuard",options.BarrelMatchCountGuard,()=>BarrelCountOptimizations.Target,()=>BarrelCountOptimizations.Dependencies,AccessTools.Method(typeof(BarrelCountOptimizations),nameof(BarrelCountOptimizations.Prefix)),BarrelCountOptimizations.Configure){Finalizer=AccessTools.Method(typeof(BarrelCountOptimizations),nameof(BarrelCountOptimizations.Finalizer))});

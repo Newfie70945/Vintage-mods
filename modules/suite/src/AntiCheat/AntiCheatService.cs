@@ -6396,7 +6396,10 @@ public sealed class AntiCheatService : IDisposable
         var finding = session.Findings.FirstOrDefault(f =>
             !AntiCheatObservationPolicy.IsReviewOnly(f.Code,f.Evidence) &&
             string.Equals(f.Code, rule.TriggerValue, StringComparison.OrdinalIgnoreCase) &&
-            (string.IsNullOrWhiteSpace(rule.Subject) || string.Equals(f.Subject, rule.Subject, StringComparison.OrdinalIgnoreCase)));
+            (string.IsNullOrWhiteSpace(rule.Subject) || string.Equals(f.Subject, rule.Subject, StringComparison.OrdinalIgnoreCase) ||
+             (string.Equals(f.Code, "FORBIDDEN_MOD", StringComparison.OrdinalIgnoreCase) &&
+              string.Equals(rule.Subject, "gimap", StringComparison.OrdinalIgnoreCase) &&
+              string.Equals(f.Subject, "gimapcore", StringComparison.OrdinalIgnoreCase))));
         return finding == null
             ? (false, "finding:" + rule.TriggerValue, null)
             : (true, $"finding:{finding.Code}:{finding.Subject}", finding);
