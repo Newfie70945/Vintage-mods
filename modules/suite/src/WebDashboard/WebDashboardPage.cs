@@ -2692,11 +2692,14 @@ __NSS_RETENTION_HTML__
           <label><input type="checkbox" id="nosIdleFirepitFastPath"> Empty, cold official firepit fast path (opt-in)</label>
             <label><input type="checkbox" id="nosBlockSimulationBudget"> Spread native queued block ticks across frames (experimental)</label>
             <label>Block simulation soft budget <input type="number" id="nosBlockSimulationBudgetMs" min="1" max="20" step="1"> ms</label>
+            <label><input type="checkbox" id="nosBlockSimulationAdaptiveBudget"> Allow extra block work when recent ticks are fast</label>
+            <label>Adaptive ceiling <input type="number" id="nosBlockSimulationAdaptiveMaximumMs" min="1" max="20" step="1"> ms</label>
+            <div class="small">Requires the block budget above. Set the ceiling above the base budget to use up to half the previous tick’s spare time at 30 TPS.</div>
             <div class="small">Off by default. Delays queued block simulation without dropping work. One slow callback can exceed the budget. Queue pressure above 8,192 entries restores stock processing; inspect actual state and counters.</div>
             <label><input type="checkbox" id="nosBarrelMatchCountGuard"> Reject impossible barrel input counts (experimental)</label>
             <label><input type="checkbox" id="nosBarrelRecipeMemo"> Skip repeated recipe scans in unchanged storage barrels (experimental)</label>
             <label>Full barrel rescan every <input type="number" id="nosBarrelRecipeRescanEvery" min="2" max="100" step="1"> checks (3 s each)</label>
-            <div class="small">Off by default. A barrel whose contents matched no recipe skips the full recipe search until a stack is replaced or its type/count changes; a native rescan still runs every N checks. In-place attribute or mod-only state changes can take up to N × 3 s to start a recipe.</div>
+            <div class="small">Off by default. A barrel whose contents matched no recipe skips the full recipe search until a stack is replaced or its type/count changes; a native rescan still runs every N checks. Persistent and temporary attribute changes trigger a fresh scan. Oversized snapshots use native scans. External mod state can take up to N × 3 s to trigger a scan.</div>
             <label><input type="checkbox" id="nosBarrelIngredientPairing"> Reduce barrel ingredient matching allocations (opt-in)</label>
             <label><input type="checkbox" id="nosWildBushCallbackFlatten"> Remove redundant wild berry-bush callback wrapper (opt-in)</label>
             <label><input type="checkbox" id="nosChunkUnloadStagingReuse"> Reuse private chunk-unload staging buffers (opt-in)</label>
@@ -4001,7 +4004,7 @@ __NSS_RETENTION_HTML__
       <div id="acClientModsSummary" class="grid" style="margin:10px 0"></div>
       <div class="card" style="margin:10px 0"><div class="cardHeader"><div><h3>ModDB Verification Health</h3><div class="small">External ModDB availability is tracked separately from player integrity. An unavailable lookup is never labeled as a modified client mod.</div></div><div class="spacer"></div><span id="acModDbHealthState" class="small">Not loaded.</span></div><div id="acModDbHealthGrid" class="grid"></div></div>
       <div class="card" style="margin:10px 0">
-        <div class="cardHeader"><div><h3>Approve Mod ZIP Fingerprint</h3><div class="small">Upload a private or intentionally patched Vintage Story mod ZIP to approve its exact normalized fingerprint. The Suite reads root <code>modinfo.json</code> and hashes the package; it does not install, load, extract, or execute the uploaded mod.</div></div><div class="spacer"></div><span id="acApprovalUploadState" class="small">Ready.</span></div>
+        <div class="cardHeader"><div><h3>Approve Mod ZIP Fingerprint</h3><p>Choose a trusted ZIP. The Suite calculates both hashes automatically. Package SHA-256 identifies the exact ZIP. Normalized Content SHA-256 identifies the files inside, excluding root modinfo.json. Approval also checks the mod ID and version.</p><div class="small">Upload a private or intentionally patched Vintage Story mod ZIP to approve its exact normalized fingerprint. The Suite reads root <code>modinfo.json</code> and hashes the package; it does not install, load, extract, or execute the uploaded mod.</div></div><div class="spacer"></div><span id="acApprovalUploadState" class="small">Ready.</span></div>
         <div class="row" style="align-items:end;gap:12px;flex-wrap:wrap">
           <div class="field grow" style="min-width:260px"><label for="acApprovalZip">Mod ZIP</label><input id="acApprovalZip" type="file" accept=".zip,application/zip"></div>
           <div class="field grow" style="min-width:220px"><label for="acApprovalLabel">Label <span class="small">(optional)</span></label><input id="acApprovalLabel" maxlength="160" placeholder="Private build / compatibility patch"></div>
@@ -4299,7 +4302,7 @@ __NSS_RETENTION_HTML__
   <div class="tabPanel" data-ac-panel="integrity">
     <div class="card perfSection">
       <div class="cardHeader"><h3>Client Build Integrity</h3><div class="spacer"></div><span id="acIntegrityState" class="small">Loading policy…</span></div>
-      <details class="helpDisclosure" open><summary>Approved-build lock</summary><div>Protocol v9 startup attestation cross-checks the client mod inventory against loaded assemblies and the Client Integrity build fingerprint, adds structural fingerprints, canonical server-mod comparison, Harmony patch census, runtime surface monitoring, protected asset validation, scanner telemetry, and heartbeat-triggered rescans when monitored runtime state changes. Add the SHA-256 from a client build you trust, then enable approved-build enforcement. This blocks ordinary recompiles/renames, but it does not make a fully hostile user-space client impossible to forge.</div></details>
+      <details class="helpDisclosure" open><summary>Approved-build lock</summary><p>Only use this for the Anti-Cheat Client itself. For other mods, open Client Mods → Approve Mod ZIP Fingerprint.</p><div>Protocol v9 startup attestation cross-checks the client mod inventory against loaded assemblies and the Client Integrity build fingerprint, adds structural fingerprints, canonical server-mod comparison, Harmony patch census, runtime surface monitoring, protected asset validation, scanner telemetry, and heartbeat-triggered rescans when monitored runtime state changes. Add the SHA-256 from a client build you trust, then enable approved-build enforcement. This blocks ordinary recompiles/renames, but it does not make a fully hostile user-space client impossible to forge.</div></details>
       <div class="toolbar" style="margin-top:10px">
         <input id="acIntegrityHashInput" maxlength="64" placeholder="approved client DLL/package SHA-256" style="min-width:430px">
         <button id="acIntegrityHashAdd">Add Approved Hash</button>
@@ -6534,13 +6537,21 @@ function enhanceTableByBodyId(bodyId){
   }
 }
 
+function fingerprintCopy(value,label){
+  if(!/^[0-9a-f]{64}$/i.test(value||''))return '';
+  return `<button type="button" data-copy-sha="${value}" title="Copy ${esc(label)} SHA-256">Copy ${esc(label)}</button>`;
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest?.('button[data-copy-sha]');
+  if(button)copyText(button.dataset.copySha,'Full SHA-256 copied.');
+});
 async function copyText(text,success='Copied.'){
   try{
     await navigator.clipboard.writeText(text);
     toast(success,'success');
   }catch{
     const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();
-    try{document.execCommand('copy');toast(success,'success')}catch{toast('Browser blocked clipboard access.','error')}
+    try{if(!document.execCommand('copy'))throw new Error();toast(success,'success')}catch{window.prompt('Copy this text:',text)}
     ta.remove();
   }
 }
@@ -6752,6 +6763,7 @@ function api(path, options={}) {
 }
 
 function showLogin() {
+  policyDraft=false;
   document.body.classList.add('loginMode');
   document.body.classList.remove('loginAuthenticated');
   const loginView=$('loginView');
@@ -10333,7 +10345,7 @@ $('bmExport').onclick=()=>{if(!bmOwner()||!bmState)return;const url=URL.createOb
 setInterval(()=>{if(currentSection==='blockMigration'&&!bmBusy&&(bmState?.loadedMigration?.active||['backing-up','activating'].includes(bmValue(bmState?.loadedMigration,'State'))||bmValue(bmState?.scan,'State')==='running'||bmValue(bmState?.mappingAdvice,'State')==='running'||bmValue(bmValue(bmState?.preview,'InventoryReport'),'State')==='running'||['queued','running'].includes(bmValue(bmValue(bmValue(bmState?.loadedMigration,'Plan'),'InventoryReport'),'State'))))loadBlockMigration();},4000);
 
 let nosDirty=false,nosBusy=false,nosSnapshot=null;
-const nosFields={droppedItemClumping:'DroppedItemClumping',craftingCandidateDedup:'CraftingCandidateDedup',blockSimulationBudget:'BlockSimulationBudget',blockSimulationBudgetMs:'BlockSimulationBudgetMs',barrelMatchCountGuard:'BarrelMatchCountGuard',barrelRecipeMemo:'BarrelRecipeMemo',barrelRecipeRescanEvery:'BarrelRecipeRescanEvery',blockUpdateDiagnostics:'BlockUpdateDiagnostics',blockUpdateDiagnosticsMs:'BlockUpdateDiagnosticsMs',idleFirepitFastPath:'IdleFirepitFastPath',barrelIngredientPairing:'BarrelIngredientPairing',wildBushCallbackFlatten:'WildBushCallbackFlatten',chunkUnloadStagingReuse:'ChunkUnloadStagingReuse',nativeBuildLogGuard:'NativeBuildLogGuard',collisionGenerationReuse:'CollisionGenerationReuse',cachedCollisionGenerationReuse:'CachedCollisionGenerationReuse',animationCollisionFlagScan:'AnimationCollisionFlagScan',collisionTraversalReuse:'CollisionTraversalReuse',containerTransitionScan:'ContainerTransitionScan',containerTickTraversal:'ContainerTickTraversal',nearbyEntityListReuse:'NearbyEntityListReuse',cuboidEntityListReuse:'CuboidEntityListReuse',shapelessStackMerge:'ShapelessStackMerge',shapelessWildcardMatch:'ShapelessWildcardMatch',delayedCallbackSnapshotReuse:'DelayedCallbackSnapshotReuse',spawnOpportunityListReuse:'SpawnOpportunityListReuse',spawnColumnArrayReuse:'SpawnColumnArrayReuse',blockUpdateListReuse:'BlockUpdateListReuse',chunkLoadRequestListReuse:'ChunkLoadRequestListReuse',chunkUnloadListReuse:'ChunkUnloadListReuse',broadcastFilterReuse:'BroadcastFilterReuse',entityLifecycleListReuse:'EntityLifecycleListReuse',aiDistanceThrottle:'AiDistanceThrottle',distantWanderThrottle:'DistantWanderThrottle',repulsionDistanceThrottle:'RepulsionDistanceThrottle',attributeNoOpSkip:'AttributeNoOpSkip',waypointNodePooling:'WaypointNodePooling',entityProtectionRadius:'EntityProtectionRadius',aiDistanceIntervalMs:'AiDistanceIntervalMs',distantWanderIntervalMs:'DistantWanderIntervalMs',repulsionDistanceIntervalMs:'RepulsionDistanceIntervalMs',entityPolicyInclude:'EntityIncludePatterns',entityPolicyExclude:'EntityExcludePatterns',despawnPacketProjection:'DespawnPacketProjection',physicsPacketListReuse:'PhysicsPacketListReuse',pathQueueLimitFix:'PathQueueLimitFix',pathMainThreadBudget:'PathMainThreadBudget',pathMainThreadBudgetMs:'PathMainThreadBudgetMs',pathMainThreadMaxSearches:'PathMainThreadMaxSearches',pathMainThreadGraceMs:'PathMainThreadGraceMs',nearestEntitySearch:'NearestEntitySearch',interactableEntitySearch:'InteractableEntitySearch',aiTaskStartDispatch:'AiTaskStartDispatch',worldgenRequestReuse:'WorldgenRequestReuse',saveSnapshotRelease:'SaveSnapshotRelease',aiFilterDispatch:'AiFilterDispatch',temperatureAnimationChecks:'TemperatureAnimationChecks',despawnCleanupTimings:'DespawnCleanupTimings',listenerRegistrationIndex:'ListenerRegistrationIndex',entityLoadedDispatchReuse:'EntityLoadedDispatchReuse',entityDespawnDispatchReuse:'EntityDespawnDispatchReuse',emotionSearchReuse:'EmotionSearchReuse',repulseDelegateReuse:'RepulseDelegateReuse',enabled:'Enabled',safeMode:'SafeMode',onlinePlayerSnapshots:'OnlinePlayerSnapshots',bulkStreamReads:'BulkStreamReads',assetCompressionCache:'AssetCompressionCache',nearbyPlayerQueries:'NearbyPlayerQueries',minimumNearbyClients:'MinimumNearbyClients',assetCacheMaxMiB:'AssetCacheMaxMiB'};
+const nosFields={droppedItemClumping:'DroppedItemClumping',craftingCandidateDedup:'CraftingCandidateDedup',blockSimulationBudget:'BlockSimulationBudget',blockSimulationBudgetMs:'BlockSimulationBudgetMs',blockSimulationAdaptiveBudget:'BlockSimulationAdaptiveBudget',blockSimulationAdaptiveMaximumMs:'BlockSimulationAdaptiveMaximumMs',barrelMatchCountGuard:'BarrelMatchCountGuard',barrelRecipeMemo:'BarrelRecipeMemo',barrelRecipeRescanEvery:'BarrelRecipeRescanEvery',blockUpdateDiagnostics:'BlockUpdateDiagnostics',blockUpdateDiagnosticsMs:'BlockUpdateDiagnosticsMs',idleFirepitFastPath:'IdleFirepitFastPath',barrelIngredientPairing:'BarrelIngredientPairing',wildBushCallbackFlatten:'WildBushCallbackFlatten',chunkUnloadStagingReuse:'ChunkUnloadStagingReuse',nativeBuildLogGuard:'NativeBuildLogGuard',collisionGenerationReuse:'CollisionGenerationReuse',cachedCollisionGenerationReuse:'CachedCollisionGenerationReuse',animationCollisionFlagScan:'AnimationCollisionFlagScan',collisionTraversalReuse:'CollisionTraversalReuse',containerTransitionScan:'ContainerTransitionScan',containerTickTraversal:'ContainerTickTraversal',nearbyEntityListReuse:'NearbyEntityListReuse',cuboidEntityListReuse:'CuboidEntityListReuse',shapelessStackMerge:'ShapelessStackMerge',shapelessWildcardMatch:'ShapelessWildcardMatch',delayedCallbackSnapshotReuse:'DelayedCallbackSnapshotReuse',spawnOpportunityListReuse:'SpawnOpportunityListReuse',spawnColumnArrayReuse:'SpawnColumnArrayReuse',blockUpdateListReuse:'BlockUpdateListReuse',chunkLoadRequestListReuse:'ChunkLoadRequestListReuse',chunkUnloadListReuse:'ChunkUnloadListReuse',broadcastFilterReuse:'BroadcastFilterReuse',entityLifecycleListReuse:'EntityLifecycleListReuse',aiDistanceThrottle:'AiDistanceThrottle',distantWanderThrottle:'DistantWanderThrottle',repulsionDistanceThrottle:'RepulsionDistanceThrottle',attributeNoOpSkip:'AttributeNoOpSkip',waypointNodePooling:'WaypointNodePooling',entityProtectionRadius:'EntityProtectionRadius',aiDistanceIntervalMs:'AiDistanceIntervalMs',distantWanderIntervalMs:'DistantWanderIntervalMs',repulsionDistanceIntervalMs:'RepulsionDistanceIntervalMs',entityPolicyInclude:'EntityIncludePatterns',entityPolicyExclude:'EntityExcludePatterns',despawnPacketProjection:'DespawnPacketProjection',physicsPacketListReuse:'PhysicsPacketListReuse',pathQueueLimitFix:'PathQueueLimitFix',pathMainThreadBudget:'PathMainThreadBudget',pathMainThreadBudgetMs:'PathMainThreadBudgetMs',pathMainThreadMaxSearches:'PathMainThreadMaxSearches',pathMainThreadGraceMs:'PathMainThreadGraceMs',nearestEntitySearch:'NearestEntitySearch',interactableEntitySearch:'InteractableEntitySearch',aiTaskStartDispatch:'AiTaskStartDispatch',worldgenRequestReuse:'WorldgenRequestReuse',saveSnapshotRelease:'SaveSnapshotRelease',aiFilterDispatch:'AiFilterDispatch',temperatureAnimationChecks:'TemperatureAnimationChecks',despawnCleanupTimings:'DespawnCleanupTimings',listenerRegistrationIndex:'ListenerRegistrationIndex',entityLoadedDispatchReuse:'EntityLoadedDispatchReuse',entityDespawnDispatchReuse:'EntityDespawnDispatchReuse',emotionSearchReuse:'EmotionSearchReuse',repulseDelegateReuse:'RepulseDelegateReuse',enabled:'Enabled',safeMode:'SafeMode',onlinePlayerSnapshots:'OnlinePlayerSnapshots',bulkStreamReads:'BulkStreamReads',assetCompressionCache:'AssetCompressionCache',nearbyPlayerQueries:'NearbyPlayerQueries',minimumNearbyClients:'MinimumNearbyClients',assetCacheMaxMiB:'AssetCacheMaxMiB'};
 function renderNos(result){
   const state=result.optimizer||{},available=!!result.available&&!!state.settings;
   nosSnapshot=state;
@@ -13477,6 +13489,16 @@ let antiCheatSnapshot={};
 let antiCheatForbiddenMods=new Set();
 let antiCheatRequiredMods=new Set();
 let antiCheatConsequenceRules=[];
+let policyDraft=false;
+function markPolicyDraft(){
+  policyDraft=true;
+  $('acConsequenceState').textContent='Unsaved edits — review and Save Rules';
+}
+function idPolicyLabel(rules,id){
+  const actions=rules.filter(r=>r.enabled!==false&&r.triggerType==='FindingCode'&&
+    String(r.triggerValue).toUpperCase()==='FORBIDDEN_MOD'&&(!r.subject||r.subject.toLowerCase()===id.toLowerCase())).map(r=>r.action);
+  return actions.length?[...new Set(actions)].join(' + '):'Detection only';
+}
 let antiCheatPacketGuard={};
 let antiCheatOreShield={};
 let antiCheatHistorySummary={};
@@ -13848,7 +13870,7 @@ function renderAntiCheatClientMods(){
   if($('acClientModsState'))$('acClientModsState').textContent=`${all.length} player-mod rows · ${unique.size} unique ModID/version releases · ModDB ${antiCheatClientModDbVerificationEnabled?'verification ON':'verification OFF'} · strict ${antiCheatStrictClientModDbEnforcementEnabled?'KICK ON':(antiCheatModDbAutomaticConsequencesEnabled?'off · automatic consequences enabled':'off · advisory only')}`;
   const customApprovals=Array.isArray(antiCheatSnapshot?.approvedClientModFingerprints)?antiCheatSnapshot.approvedClientModFingerprints:[];
   if($('acApprovedCustomState'))$('acApprovedCustomState').textContent=`${customApprovals.length} exact custom fingerprint${customApprovals.length===1?'':'s'} approved`;
-  if($('acApprovedCustomRows'))$('acApprovedCustomRows').innerHTML=customApprovals.length?customApprovals.map(x=>`<tr><td><b>${esc(x.modId||'')}</b><div class="small">${esc(x.version||'—')}</div></td><td><b>${esc(x.label||'Custom approval')}</b><div class="small">${esc(x.notes||'No notes')}</div></td><td><code title="${esc(x.contentSha256||'')}">${esc(shortHash(x.contentSha256||''))}</code><div class="small">package ${esc(shortHash(x.packageSha256||''))}</div></td><td>${esc(x.approvedBy||'admin')}<div class="small">${x.updatedUtc?esc(acDate(x.updatedUtc)):'—'}</div></td><td>${currentSessionRole==='ReadOnly'?'<span class="muted">Read only</span>':`<button class="danger" data-ac-custom-remove="${esc(x.id||'')}">Remove</button>`}</td></tr>`).join(''):'<tr><td colspan="5" class="muted">No custom fingerprints approved.</td></tr>';
+  if($('acApprovedCustomRows'))$('acApprovedCustomRows').innerHTML=customApprovals.length?customApprovals.map(x=>`<tr><td><b>${esc(x.modId||'')}</b><div class="small">${esc(x.version||'—')}</div></td><td><b>${esc(x.label||'Custom approval')}</b><div class="small">${esc(x.notes||'No notes')}</div></td><td><code title="${esc(x.contentSha256||'')}">${esc(shortHash(x.contentSha256||''))}</code><div class="small">package ${esc(shortHash(x.packageSha256||''))}</div>${fingerprintCopy(x.packageSha256,'package')} ${fingerprintCopy(x.contentSha256,'content')}</td><td>${esc(x.approvedBy||'admin')}<div class="small">${x.updatedUtc?esc(acDate(x.updatedUtc)):'—'}</div></td><td>${currentSessionRole==='ReadOnly'?'<span class="muted">Read only</span>':`<button class="danger" data-ac-custom-remove="${esc(x.id||'')}">Remove</button>`}</td></tr>`).join(''):'<tr><td colspan="5" class="muted">No custom fingerprints approved.</td></tr>';
   document.querySelectorAll('[data-ac-custom-remove]').forEach(b=>b.onclick=()=>removeAntiCheatCustomFingerprint(b.dataset.acCustomRemove));
   if($('acClientModClusterState'))$('acClientModClusterState').textContent=`${clusters.size} fingerprint group${clusters.size===1?'':'s'} · ${multiVariantReleases} release${multiVariantReleases===1?'':'s'} with multiple client fingerprints`;
   if($('acClientModClusterBoard')){
@@ -14026,11 +14048,15 @@ async function loadAntiCheat(showLoading=true){
     antiCheatForbiddenFingerprints=new Map((d.forbiddenFingerprints||[]).map(x=>[String(x.modId||'').toLowerCase(),x]));
     antiCheatForbiddenMods=new Set(forbidden);
     antiCheatRequiredMods=new Set(required);
-    antiCheatConsequenceRules=Array.isArray(d.consequenceRules)?d.consequenceRules:[];
+    const savedRules=Array.isArray(d.consequenceRules)?d.consequenceRules:[];
+    if(!policyDraft || currentSessionRole==='ReadOnly'){
+      antiCheatConsequenceRules=savedRules;
+      policyDraft=false;
+      renderAntiCheatConsequences();
+    }
     antiCheatPacketGuard=d.packetGuard||{};
     antiCheatOreShield=d.oreShield||{};
     antiCheatHistorySummary=d.history||{};
-    renderAntiCheatConsequences();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');
     renderAntiCheatPacketGuard(antiCheatPacketGuard,antiCheatHistorySummary);
     renderAntiCheatOreShield(antiCheatOreShield);
@@ -14115,7 +14141,7 @@ async function loadAntiCheat(showLoading=true){
       const packageCell=pkg?`<code title="Mod DB/live: ${esc(pkg)}">${esc(pkg.slice(0,18))}…</code>${manualPkg.length?`<div class="small">+ ${manualPkg.length} manual</div>`:''}`:manualPkg.length?`<code title="${esc(manualPkg.join('\n'))}">${esc(manualPkg[0].slice(0,18))}…</code><div class="small">Manual${manualPkg.length>1?` ×${manualPkg.length}`:''}</div>`:'<span class="muted">Not stored</span>';
       const contentCell=content?`<code title="Mod DB/live: ${esc(content)}">${esc(content.slice(0,18))}…</code>${manualContent.length?`<div class="small">+ ${manualContent.length} manual</div>`:''}`:manualContent.length?`<code title="${esc(manualContent.join('\n'))}">${esc(manualContent[0].slice(0,18))}…</code><div class="small">Manual${manualContent.length>1?` ×${manualContent.length}`:''}</div>`:'<span class="muted">Not stored</span>';
       const actions=currentSessionRole==='ReadOnly'?`<button data-ac-blacklist-manual="${esc(id)}">View manual</button>`:`<button data-ac-blacklist-manual="${esc(id)}">Manual hashes</button> <button data-ac-blacklist-resolve="${esc(id)}">Resolve Mod DB</button> <button data-ac-blacklist-remove="${esc(id)}">Remove</button>`;
-      return `<tr><td><code>${esc(id)}</code></td><td>${esc(release)}</td><td>${packageCell}</td><td>${contentCell}</td><td>${actions}</td></tr>`;
+      return `<tr><td><code>${esc(id)}</code><div class="small">Saved ID rule: ${esc(idPolicyLabel(savedRules,id))}</div></td><td>${esc(release)}</td><td>${packageCell}${fingerprintCopy(pkg||manualPkg[0],'package')}</td><td>${contentCell}${fingerprintCopy(content||manualContent[0],'content')}</td><td>${actions}</td></tr>`;
     }).join(''):'<tr><td colspan="5" class="muted">No forbidden client mods configured.</td></tr>';
     document.querySelectorAll('[data-ac-blacklist-remove]').forEach(b=>b.onclick=()=>updateAntiCheatBlacklist('remove',b.dataset.acBlacklistRemove));
     document.querySelectorAll('[data-ac-blacklist-resolve]').forEach(b=>b.onclick=()=>resolveAntiCheatBlacklistFingerprint(b.dataset.acBlacklistResolve));
@@ -14882,7 +14908,7 @@ function applySimpleAntiCheatEnforcement(){
     rules.push({id:`simple-riskban-${now}`,name:`Critical risk ≥ ${banRisk}`,enabled:true,triggerType:'RiskAtLeast',triggerValue:String(banRisk),subject:'',action:'TempBan',duration,message:'Critical Anti-Cheat risk {risk}. Finding: {code}. Temporary restriction: {duration}.'});
   }
   antiCheatConsequenceRules=rules;
-  renderAntiCheatConsequences();
+  renderAntiCheatConsequences();markPolicyDraft();
   $('acConsequenceState').textContent=`${rules.length} generated rule${rules.length===1?'':'s'} — review then Save Rules`;
   toast('Quick Enforcement Setup applied to the rule editor. Review and Save Rules to make it live.','success');
 }
@@ -14896,12 +14922,13 @@ function addAntiCheatPreset(kind){
     'fingerprint-log':{name:'Forbidden mod detected',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD_FINGERPRINT',subject:'',action:'Log',duration:'30m',message:'Forbidden client mod detected for {player}: {subject} ({code}).'},
     'missing-kick':{name:'Client required',enabled:true,triggerType:'FindingCode',triggerValue:'CLIENT_MISSING',subject:'',action:'Kick',duration:'30m',message:"Newfie's Client Integrity is required to play on this server."},
     'suspicious-freeze':{name:'Suspicious player review',enabled:true,triggerType:'Status',triggerValue:'Suspicious',subject:'',action:'Freeze',duration:'10m',message:'Your client integrity state requires staff review. Risk: {risk}.'},
-    'highrisk-kick':{name:'Very high risk kick',enabled:true,triggerType:'RiskScore',triggerValue:'80',subject:'',action:'Kick',duration:'30m',message:'Anti-Cheat enforcement triggered at risk {risk}. Finding: {code}. Contact staff if you believe this is an error.'}
+    'highrisk-kick':{name:'Very high risk kick',enabled:true,triggerType:'RiskAtLeast',triggerValue:'80',subject:'',action:'Kick',duration:'30m',message:'Anti-Cheat enforcement triggered at risk {risk}. Finding: {code}. Contact staff if you believe this is an error.'}
   };
   const p=presets[kind];if(!p)return;
   antiCheatConsequenceRules.push(Object.assign({id:`web-${Date.now()}-${Math.random().toString(16).slice(2)}`},p));
   renderAntiCheatConsequences();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');
+  markPolicyDraft();
   toast('Preset added. Review it, then Save Rules.','success');
 }
 function newAntiCheatConsequenceRule(){
@@ -14927,7 +14954,7 @@ function renderAntiCheatConsequences(){
     <td><button data-ac-rule-preview="${i}">Preview</button> ${ro?'<span class="muted">Read only</span>':`<button class="danger" data-ac-rule-remove="${i}">Remove</button>`}</td>
   </tr>`).join(''):'<tr><td colspan="9" class="muted">No rules configured. Without rules, anti-cheat detects and reports but performs no automatic moderation action.</td></tr>';
   document.querySelectorAll('[data-ac-rule-preview]').forEach(b=>b.onclick=()=>previewAntiCheatConsequence(Number(b.dataset.acRulePreview)));
-  document.querySelectorAll('[data-ac-rule-remove]').forEach(b=>b.onclick=()=>{antiCheatConsequenceRules.splice(Number(b.dataset.acRuleRemove),1);renderAntiCheatConsequences();
+  document.querySelectorAll('[data-ac-rule-remove]').forEach(b=>b.onclick=()=>{antiCheatConsequenceRules=collectAntiCheatConsequences();antiCheatConsequenceRules.splice(Number(b.dataset.acRuleRemove),1);renderAntiCheatConsequences();markPolicyDraft();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');});
 }
 function previewAntiCheatConsequence(index){
@@ -14957,12 +14984,14 @@ async function saveAntiCheatConsequences(){
   if(applyCurrent){const typed=prompt('This can immediately punish currently matching online players. Type APPLY to continue:','');if(typed!=='APPLY')return;}
   try{
     const d=await api('/api/anticheat/consequences',{method:'POST',body:JSON.stringify({rules,applyCurrent})});
+    if(JSON.stringify(rules)===JSON.stringify(collectAntiCheatConsequences()))policyDraft=false;
     toast(d.message||'Consequence policy saved.','success');
     $('acConsequenceApplyCurrent').checked=false;
     await loadAntiCheat(false);
   }catch(e){toast(e.message,'error');}
 }
-$('acConsequenceAdd').onclick=()=>{antiCheatConsequenceRules.push(newAntiCheatConsequenceRule());renderAntiCheatConsequences();
+$('acConsequenceRows').addEventListener('input',markPolicyDraft);
+$('acConsequenceAdd').onclick=()=>{antiCheatConsequenceRules=collectAntiCheatConsequences();antiCheatConsequenceRules.push(newAntiCheatConsequenceRule());renderAntiCheatConsequences();markPolicyDraft();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');};
 document.querySelectorAll('[data-ac-preset]').forEach(b=>b.onclick=()=>addAntiCheatPreset(b.dataset.acPreset));
 $('acConsequenceSave').onclick=()=>saveAntiCheatConsequences();

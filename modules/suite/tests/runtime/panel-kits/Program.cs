@@ -103,6 +103,33 @@ var session=await Request(new(HttpMethod.Get,"/api/session"));
 Check(login.Contains("csrfToken")&&session.Contains("\"authenticated\":true"),"login and session cookie");
 Console.WriteLine("PASS real loopback dashboard, anonymous check, password login and session cookie");
 
+// Start the real accept loop with a transient port collision, then recover.
+dynamic dashboard=service;
+using var collision=new TcpListener(IPAddress.Loopback,0);
+collision.Start();
+int port=((IPEndPoint)collision.LocalEndpoint).Port;
+dashboard.Config.BindAddress="127.0.0.1";
+dashboard.Config.Port=port;
+dashboard.Config.Enabled=true;
+void Lifecycle(string name)=>web.GetMethod(name,hidden)!.Invoke(service,null);
+try
+{
+    Lifecycle("RestartListener");
+    Check(!dashboard.IsRunning,"occupied port must fail");
+    collision.Stop();
+    Lifecycle("CheckListenerHealth");
+    Check(dashboard.IsRunning,"health check must recover after port release");
+    using var other=new TcpListener(IPAddress.Loopback,0);
+    other.Start();
+    string failure=dashboard.SetPort(((IPEndPoint)other.LocalEndpoint).Port);
+    Check(failure.Contains("Restored") && dashboard.Config.Port==port && dashboard.IsRunning,"port rollback");
+    using var http=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip});
+    var body=await http.GetStringAsync($"http://127.0.0.1:{port}/",deadline.Token);
+    Check(body.Contains("id=\"loginForm\""),"recovered listener serves dashboard");
+    Console.WriteLine("PASS occupied port recovery and working endpoint rollback");
+}
+finally { Lifecycle("StopListener"); }
+
 public class Stub:DispatchProxy
 {
     protected override object? Invoke(MethodInfo? method,object?[]? values) =>

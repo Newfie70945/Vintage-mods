@@ -595,6 +595,14 @@ public sealed partial class InvestigatorDialog : GuiDialog
         if (response.RequestId < lastResponseId) return;
         lastResponseId = response.RequestId;
 
+        bool unchanged = webView == "webpanel" && response.Success &&
+            webEnabled == response.Enabled && webRunning == response.Running &&
+            webBindAddress == response.BindAddress && webPort == response.Port &&
+            webLocalUrl == response.LocalUrl && webPublicUrl == (response.PublicUrl ?? "") &&
+            webAdminUsername == response.AdminUsername && webPasswordConfigured == response.PasswordConfigured &&
+            webActiveSessions == response.ActiveSessions && webSessionTimeoutMinutes == response.SessionTimeoutMinutes &&
+            webSecureCookies == response.SecureCookies && webLocalAnonymousMode == response.LocalAnonymousMode &&
+            webLastError == (response.LastError ?? "");
         webEnabled = response.Enabled;
         webRunning = response.Running;
         webBindAddress = string.IsNullOrWhiteSpace(response.BindAddress)
@@ -615,14 +623,15 @@ public sealed partial class InvestigatorDialog : GuiDialog
             : 60;
         webSecureCookies = response.SecureCookies;
         webLocalAnonymousMode = response.LocalAnonymousMode;
-        webLastError = response.LastError ?? "";
+        webLastError = !response.Success || response.Message?.StartsWith("Change failed:", StringComparison.Ordinal) == true
+            ? response.Message ?? "Web settings unavailable." : response.LastError ?? "";
 
         if (response.WebMapSettings != null)
             CopyWebMapSettings(response.WebMapSettings);
         else if (webView == "webmap" && !response.Success)
             webMapLastError = response.Message ?? "Web Map is unavailable.";
 
-        if (section != "webserver") return;
+        if (section != "webserver" || (unchanged && webLastError.Length == 0)) return;
 
         pageHeaderText = webView == "webmap"
             ? (response.Success ? Escape(response.Message) : SuiteLocalization.Get("gui.runtime.webmapconfig"))
@@ -893,10 +902,10 @@ public sealed partial class InvestigatorDialog : GuiDialog
 
     private void ComposeDialog()
     {
-        RefreshAdminPlayerChoices();
         // Late replies can still update the saved view state after closing, but
         // must not rebuild and retain textures for an invisible dialog.
         if (disposed || !IsOpened()) return;
+        if (section == "admincommands") RefreshAdminPlayerChoices();
         RememberWorkspaceNavigation();
         ClearComposers();
 

@@ -48,6 +48,7 @@ static class Checks
  static bool Foreign()=>true;
  public static void Run()
  {
+  Assert(BlockSimulationBudget.EffectiveBudget(5,10,15)==10&&BlockSimulationBudget.EffectiveBudget(5,10,40)==5&&BlockSimulationBudget.EffectiveBudget(5,0,10)==5&&BlockSimulationBudget.EffectiveBudget(5,10,0)==5,"adaptive cap, busy tick, disabled and cold baseline");
   Assert(BlockSimulationBudget.ValidateContract(out var why),why);
   var transport=new Harmony("test.blockbudget.fixtures");var own=new Harmony("test.blockbudget");
   var block=new TestBlock{Code=new AssetLocation("game:test")};

@@ -13,7 +13,7 @@ namespace NewfiesOptimizer.Optimizations;
 // forever. Skip that scan only while both slots still hold the very same stacks
 // (reference, collectible and size) as the last scan that found nothing and did
 // not change the inventory. A native rescan is forced every N checks so mod
-// MatchesForCrafting hooks and in-place attribute changes are still observed.
+// external MatchesForCrafting hooks are still observed.
 // Recipes, outputs, sealing and every other barrel path remain native.
 public static class BarrelRecipeMemoOptimizations
 {
@@ -25,16 +25,43 @@ public static class BarrelRecipeMemoOptimizations
     private static ConditionalWeakTable<BlockEntityBarrel, Memo> memos = new();
     private static long checks, skipped, scans, fallbacks, failures;
     private sealed class Memo { public Contents Last; public int Skips; }
+    // A bounded writer prevents oversized mod attributes from growing the memo.
+    // No buffers are retained for the common attribute-free case.
+    [ThreadStatic] private static byte[]? scratch;
+    private static byte[]? Snapshot(ItemStack? a, ItemStack? b)
+    {
+        if ((a?.Attributes?.Count ?? 0)==0 && (a?.TempAttributes?.Count ?? 0)==0 &&
+            (b?.Attributes?.Count ?? 0)==0 && (b?.TempAttributes?.Count ?? 0)==0) return Array.Empty<byte>();
+        var bytes=scratch ?? new byte[4096];
+        scratch=null;
+        try
+        {
+            using var stream=new MemoryStream(bytes, writable:true);
+            using var writer=new BinaryWriter(stream);
+            void Write(Vintagestory.API.Datastructures.ITreeAttribute? tree)
+            {
+                writer.Write(tree!=null);
+                tree?.ToBytes(writer);
+            }
+            Write(a?.Attributes); Write(a?.TempAttributes);
+            Write(b?.Attributes); Write(b?.TempAttributes);
+            return bytes.AsSpan(0,(int)stream.Position).ToArray();
+        }
+        catch(Exception) { return null; }
+        finally { scratch=bytes; }
+    }
     public struct Contents
     {
+        internal byte[]? Attributes;
         internal ItemStack? Input, Liquid; internal CollectibleObject? InputType, LiquidType; internal int InputSize, LiquidSize;
         internal static Contents Of(ItemSlot input, ItemSlot liquid)
         {
             var a = input.Itemstack; var b = liquid.Itemstack;
-            return new() { Input = a, Liquid = b, InputType = a?.Collectible, LiquidType = b?.Collectible, InputSize = a?.StackSize ?? 0, LiquidSize = b?.StackSize ?? 0 };
+            return new() { Attributes = Snapshot(a,b), Input = a, Liquid = b, InputType = a?.Collectible, LiquidType = b?.Collectible, InputSize = a?.StackSize ?? 0, LiquidSize = b?.StackSize ?? 0 };
         }
         internal readonly bool Same(in Contents other) => ReferenceEquals(Input, other.Input) && ReferenceEquals(Liquid, other.Liquid) &&
-            ReferenceEquals(InputType, other.InputType) && ReferenceEquals(LiquidType, other.LiquidType) && InputSize == other.InputSize && LiquidSize == other.LiquidSize;
+            ReferenceEquals(InputType, other.InputType) && ReferenceEquals(LiquidType, other.LiquidType) && InputSize == other.InputSize && LiquidSize == other.LiquidSize &&
+            Attributes != null && other.Attributes != null && Attributes.AsSpan().SequenceEqual(other.Attributes);
     }
     public struct Scan { internal bool Active; internal Contents Before; }
     public static MethodInfo Target => AccessTools.Method(typeof(BlockEntityBarrel), "OnEvery3Second");
@@ -69,6 +96,12 @@ public static class BarrelRecipeMemoOptimizations
         if (input.Empty || __instance.CurrentRecipe != null) { memos.Remove(__instance); return true; }
         Interlocked.Increment(ref checks);
         var now = Contents.Of(input, liquid);
+        if (now.Attributes == null)
+        {
+            memos.Remove(__instance);
+            Interlocked.Increment(ref fallbacks);
+            return true;
+        }
         if (memos.TryGetValue(__instance, out var memo) && memo.Skips < Volatile.Read(ref rescanEvery) - 1 && memo.Last.Same(now))
         {
             memo.Skips++; Interlocked.Increment(ref skipped);

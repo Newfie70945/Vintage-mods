@@ -11,6 +11,7 @@ const html=process.env.PANEL_HTML ? require('node:fs').readFileSync(process.env.
     await page.route('**/*',route=>{
       const path=new URL(route.request().url()).pathname;
       if(path==='/')return route.fulfill({contentType:'text/html',body:html});
+      if(path==='/api/anticheat')return route.fulfill({json:{enabled:true,available:true,forbiddenModIds:['gimap'],forbiddenFingerprints:[{modId:'gimap',packageSha256:'a'.repeat(64),contentSha256:'b'.repeat(64)}],consequenceRules:[{triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',action:'Log',enabled:true}]}});
       if(path==='/api/login'){loggedIn=true;return route.fulfill({json:{success:true,csrfToken:'test'}});}
       return route.fulfill({json:path==='/api/session'?{authenticated:loggedIn&&cookies,username:'owner',role:'Owner',csrfToken:'test'}:{}});
     });
@@ -35,6 +36,18 @@ const html=process.env.PANEL_HTML ? require('node:fs').readFileSync(process.env.
     assert.equal(rules[0].find(x=>x.triggerValue==='FORBIDDEN_MOD').action,'Log');
     assert.equal(rules[1].triggerValue,'FORBIDDEN_MOD');
     assert.equal(rules[1].action,'Kick');
+    const policy=await page.evaluate(async()=>{
+      await loadAntiCheat(false);
+      const label=document.querySelector('#acBlacklistRows').innerText;
+      const buttons=[...document.querySelectorAll('#acBlacklistRows [data-copy-sha]')];
+      const copied=[];
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>copied.push(value)},configurable:true});
+      for(const button of buttons)button.click();
+      return {label,copied,draft:collectAntiCheatConsequences().at(-1)?.action};
+    });
+    assert.match(policy.label,/Saved ID rule: Log/);
+    assert.deepEqual(policy.copied,['a'.repeat(64),'b'.repeat(64)]);
+    assert.equal(policy.draft,'Kick');
     assert.deepEqual(errors,[]);
     console.log('PASS rejected cookie, login recovery, ID log and kick policies');
   } finally {await browser.close();}

@@ -21,6 +21,7 @@ public sealed class OptimizerConfig
         Profiling ??= new(); EngineOptimizations ??= new(); EntityOptimization ??= new(); ChunkOptimization ??= new(); BlockEntities ??= new();
         MemoryManagement ??= new(); Networking ??= new(); Scheduling ??= new(); Logging ??= new();
         Dashboard ??= new(); Compatibility ??= new(); Benchmarking ??= new();
+        EngineOptimizations.BlockSimulationAdaptiveMaximumMs = Math.Clamp(EngineOptimizations.BlockSimulationAdaptiveMaximumMs, 1, 20);
         EngineOptimizations.BlockSimulationBudgetMs = Math.Clamp(EngineOptimizations.BlockSimulationBudgetMs, 1, 20);
         EngineOptimizations.BarrelRecipeRescanEvery = Math.Clamp(EngineOptimizations.BarrelRecipeRescanEvery, 2, 100);
         EngineOptimizations.BlockUpdateDiagnosticsMs = Math.Clamp(EngineOptimizations.BlockUpdateDiagnosticsMs, 10, 1000);
@@ -94,6 +95,8 @@ public sealed class EngineOptimizationOptions
     public bool DroppedItemClumping { get; set; } = false;
     public bool CraftingCandidateDedup { get; set; } = false;
     public bool BlockSimulationBudget { get; set; } = false;
+    public bool BlockSimulationAdaptiveBudget { get; set; }
+    public int BlockSimulationAdaptiveMaximumMs { get; set; } = 10;
     public int BlockSimulationBudgetMs { get; set; } = 5;
     public bool BarrelMatchCountGuard { get; set; } = false;
     public bool BarrelRecipeMemo { get; set; } = false;

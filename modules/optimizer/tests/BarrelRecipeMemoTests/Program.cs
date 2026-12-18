@@ -80,6 +80,10 @@ static class Checks
    // Any content change forces the very next tick to scan natively.
    hooks=0;storage.Inventory[0].Itemstack!.StackSize++;tick(storage,3);Assert(hooks==recipeCount,"stack size change rescans");
    hooks=0;storage.Inventory[0].Itemstack=new ItemStack(stored);tick(storage,3);Assert(hooks==recipeCount,"replaced stack rescans");
+   hooks=0;storage.Inventory[0].Itemstack!.Attributes.SetInt("recipe",1);tick(storage,3);Assert(hooks==recipeCount,"persistent attributes rescan");
+   hooks=0;storage.Inventory[0].Itemstack!.TempAttributes.SetInt("recipe",1);tick(storage,3);Assert(hooks==recipeCount,"temporary attributes rescan");
+   hooks=0;storage.Inventory[0].Itemstack!.Attributes.SetString("large",new string((char)65,6000));tick(storage,3);tick(storage,3);Assert(hooks==2*recipeCount,"oversized attributes use native scans");
+   storage.Inventory[0].Itemstack=new ItemStack(stored);tick(storage,3);
    // Two occupied slots fail native count checks before any hook runs, so count scans directly.
    long scans=BarrelRecipeMemoOptimizations.Counters.Scans;storage.Inventory[1].Itemstack=new ItemStack(other);tick(storage,3);tick(storage,3);
    Assert(BarrelRecipeMemoOptimizations.Counters.Scans==scans+1,"liquid slot change rescans once, then skips");

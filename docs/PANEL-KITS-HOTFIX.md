@@ -1,13 +1,22 @@
-# Suite 1.2.56 • ms11-panel-kits1
+# Suite 1.2.56 • ms11-panel-kits2
 
-This preview targets Vintage Story 1.22.7. It updates Suite 1.2.56 and the exact Suite fingerprint in Optimizer 1.1.13. The five companion ZIPs have not changed since the previous refresh.
+This preview targets Vintage Story 1.22.7. It updates Suite 1.2.56 and Optimizer 1.1.13. The five companion ZIPs have not changed since the previous refresh.
 
 ## Installation
 
 1. Back up the current mod ZIPs, configuration and world. Stop the server and exit the game before replacing any ZIP.
 2. Extract the outer archive. Replace the previous Suite ZIP on the server and on clients that run the Suite GUI. Both builds use the same version number. Remove duplicate copies.
-3. If you already run the repository Optimizer preview, replace its ZIP on the server with the paired 1.1.13 ZIP. It remains optional. The separate public 1.1.12 line has additional barrel cache safeguards and adaptive controls absent from this preview.
-4. Restart, reload the browser page and confirm the build suffix ms11-panel-kits1. Keep the previous pair for rollback.
+3. If you already run the repository Optimizer preview, replace its ZIP on the server with the paired 1.1.13 ZIP. It remains optional. The repository build implements its own barrel checks and adaptive budget. Full parity with the separately built public 1.1.12 has not been established.
+4. Restart, reload the browser page and confirm the build suffix ms11-panel-kits2. Keep the previous pair for rollback.
+
+## Changes since the first hotfix
+
+- The WebPanel checks listener health every 30 seconds. It retries socket failures and restores the working endpoint after a failed address or port change. It keeps password and bind restrictions in place.
+- The in-game WebPanel skips redundant redraws for unchanged successful responses. Only admin commands rebuild the online player picker.
+- Anti-Cheat shows the saved ID rule next to each blacklist entry and preserves unsaved rules through background refreshes. ID rules and fingerprint rules are separate. Unsaved edits do not affect connected players.
+- Copy package and content hashes from the blacklist or approved fingerprints. If clipboard permission is blocked, the browser offers manual copying.
+- Optimizer checks persistent and temporary attributes of both barrel stacks. Changes trigger native recipe checks. Snapshots exceeding 4 KiB fall back to native scans. External mod state still relies on periodic rescans.
+- Adaptive block scheduling is opt-in under Optimizations → Blocks, chunks and saves. Enable the block budget and choose a ceiling above its base. The additional allowance is bounded by half the previous interval’s headroom against 30 TPS. One expensive callback can exceed the soft limit. The native queue fallback remains in place above 8,192 items.
 
 ## Checks after upgrading
 
