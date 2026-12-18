@@ -1,6 +1,6 @@
-# Newfie's Server Optimizer 1.1.13
+# Newfie's Server Optimizer 1.1.14
 
-The repository preview adds exact-binary compatibility for the paired Suite 1.2.56 build. This package uses the GitHub preview source. The public ModDB 1.1.12 binary came from a separate source line. This build independently implements bounded barrel attribute snapshots and an opt-in adaptive block budget. See the [hotfix notes](../../docs/PANEL-KITS-HOTFIX.md) for limits and settings. This preview includes `/optimizer reapply` and the dashboard retry button.
+The repository preview adds exact-binary compatibility for the paired Suite 1.2.57 build. This package uses the GitHub preview source. The public ModDB 1.1.12 binary came from a separate source line. This build independently implements bounded barrel attribute snapshots and an opt-in adaptive block budget. See the [hotfix notes](../../docs/PANEL-KITS-HOTFIX.md) for limits and settings. This preview includes `/optimizer reapply` and the dashboard retry button.
 
 0.20.22 extends audited OreShield compatibility to Suite 1.2.56. [Compatibility notes](docs/compatibility-0.20.22.md). Optimization defaults are unchanged.
 

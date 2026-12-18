@@ -1,5 +1,13 @@
 # Current release changes
 
+## Server Essentials Suite 1.2.57 and Server Optimizer 1.1.14
+
+- WebPanel retries failed socket binds, restores the working endpoint after a failed change, checks login cookies, and keeps unsaved enforcement edits during refreshes. In-game settings defer redraws.
+- Starter kits preserve the captured age of food until claim. Normal spoilage resumes after delivery.
+- Anti-Cheat recognizes gimapcore under gimap, separates mod ID actions from fingerprint actions and supports copying full hashes. The verifier accepts game-generated IDs and trailing commas while retaining exact fingerprint checks.
+- Optimizer checks both barrel stacks for persistent and temporary attribute changes, falls back to native scans above 4 KiB, and adds optional adaptive block simulation budgets. The paired Suite binary is recognized for OreShield compatibility.
+- See [installation and verification notes](docs/PANEL-KITS-HOTFIX.md). Companion versions remain unchanged.
+
 ## Server Essentials Suite 1.2.56 · ms11-admin-tools1
 
 - Add the admin `/disguise` command with ownership-aware cleanup, dimension-aware followers, and ghost-mode restoration.

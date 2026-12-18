@@ -1,15 +1,15 @@
-# Suite 1.2.56 • ms11-panel-kits2
+# Suite 1.2.57 • ms11-panel-kits2
 
-This preview targets Vintage Story 1.22.7. It updates Suite 1.2.56 and Optimizer 1.1.13. The five companion ZIPs have not changed since the previous refresh.
+This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 1.1.14. The five companion ZIPs have not changed since the previous refresh.
 
 ## Installation
 
 1. Back up the current mod ZIPs, configuration and world. Stop the server and exit the game before replacing any ZIP.
-2. Extract the outer archive. Replace the previous Suite ZIP on the server and on clients that run the Suite GUI. Both builds use the same version number. Remove duplicate copies.
-3. If you already run the repository Optimizer preview, replace its ZIP on the server with the paired 1.1.13 ZIP. It remains optional. The repository build implements its own barrel checks and adaptive budget. Full parity with the separately built public 1.1.12 has not been established.
-4. Restart, reload the browser page and confirm the build suffix ms11-panel-kits2. Keep the previous pair for rollback.
+2. Extract the outer archive. Replace the previous Suite ZIP on the server and on clients that run the Suite GUI. Remove the old 1.2.56 ZIP.
+3. If you run Optimizer 1.1.13, replace its ZIP on the server with the paired 1.1.14 ZIP. It remains optional. The repository build implements its own barrel checks and adaptive budget. Full parity with the separately built public 1.1.12 has not been established.
+4. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits2. Keep the previous pair for rollback.
 
-## Changes since the first hotfix
+## WebPanel and Optimizer improvements
 
 - The WebPanel checks listener health every 30 seconds. It retries socket failures and restores the working endpoint after a failed address or port change. It keeps password and bind restrictions in place.
 - The in-game WebPanel skips redundant redraws for unchanged successful responses. Only admin commands rebuild the online player picker.
