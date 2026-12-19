@@ -1,6 +1,13 @@
-# Suite 1.2.57 • ms11-panel-kits3
+# Suite 1.2.57 • ms11-panel-kits4
 
 This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 1.1.14. The seven-mod bundle includes AntiCheat Client 1.1.30, ChatGuard 2.1.7, Discord Link 1.0.17, Player List 1.1.4 and MOTD 2.1.8. The first four companions received version updates only. MOTD retains its previous build version.
+
+## Revision 4
+
+- Retry keeps unsaved enforcement edits when a connection check fails. A confirmed session expiry still clears the draft. Background connection checks time out after ten seconds.
+- Save Rules blocks duplicate submissions and requires server confirmation. If a save is unconfirmed, check the saved rules and audit history before applying actions again.
+- Logout prompts before discarding rule edits and warns if the server did not confirm sign-out. Late API responses from a previous session are ignored.
+- Optimizer recognizes the revised Suite DLL. Companion ZIPs are unchanged from revision 3.
 
 ## Installation
 
@@ -8,7 +15,7 @@ This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 
 2. Extract the outer archive. Replace the previous Suite ZIP on the server and on clients that run the Suite GUI. Remove the old 1.2.56 ZIP.
 3. If you run Optimizer 1.1.13, replace its ZIP on the server with the paired 1.1.14 ZIP. It remains optional. The repository build implements its own barrel checks and adaptive budget. Full parity with the separately built public 1.1.12 has not been established.
 4. If updating AntiCheat Client, coordinate the server and player upgrade to 1.1.30. Servers requiring an exact version may deny older clients. If approved-build locking is active, enroll the new trusted client hash before rollout. Retain your previous trusted build for rollback.
-5. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits3. Keep the previous pair for rollback.
+5. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits4. Keep the previous pair for rollback.
 
 ## Client build verification
 

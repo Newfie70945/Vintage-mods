@@ -2,6 +2,7 @@
 
 ## Server Essentials Suite 1.2.57 and Server Optimizer 1.1.14
 
+- WebPanel keeps enforcement edits through failed connection checks, blocks duplicate saves, warns on unconfirmed logout and ignores late responses from previous sessions.
 - WebPanel retries failed socket binds, restores the working endpoint after a failed change, checks login cookies, and keeps unsaved enforcement edits during refreshes. In-game settings defer redraws.
 - Starter kits preserve the captured age of food until claim. Normal spoilage resumes after delivery.
 - Anti-Cheat recognizes gimapcore under gimap, separates mod ID actions from fingerprint actions and supports copying full hashes. The verifier accepts game-generated IDs and trailing commas while retaining exact fingerprint checks.

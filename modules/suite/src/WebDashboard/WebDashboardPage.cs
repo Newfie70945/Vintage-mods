@@ -6657,8 +6657,10 @@ function markConnection(ok) {
 async function verifyDashboardConnection(){
   if(connectionProbeInFlight)return;
   connectionProbeInFlight=true;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),10000);
   try{
-    const r=await fetch('/api/session',{headers:{'Accept':'application/json'},cache:'no-store'});
+    const r=await fetch('/api/session',{signal:controller.signal,headers:{'Accept':'application/json'},cache:'no-store'});
     if(r.ok||r.status===401){
       consecutiveProbeFailures=0;
       markConnection(true);
@@ -6668,6 +6670,7 @@ async function verifyDashboardConnection(){
   }catch{
     consecutiveProbeFailures++;
   }finally{
+    clearTimeout(timer);
     connectionProbeInFlight=false;
   }
   if(consecutiveProbeFailures>=2)markConnection(false);
@@ -6714,6 +6717,7 @@ async function apiCore(path, options={}) {
     markConnection(true);
     let data={};
     try{data=await r.json();}catch(e){if(options.signal?.aborted)throw e;if(r.ok&&r.status!==204&&String(options.method||'GET').toUpperCase()==='GET')throw new Error('Invalid JSON response; refresh to retry.');}
+    if(generation!==authGeneration)throw new DOMException('Session changed','AbortError');
     if(r.status===401){if(path!=='/api/login'&&generation===authGeneration)showLogin();throw new Error(data.error||data.message||'Authentication required');}
     if(!r.ok){const error=new Error(data.error||data.message||`HTTP ${r.status}`);error.status=r.status;throw error;}
     recordPerformanceResponse(path,null);
@@ -6763,7 +6767,9 @@ function api(path, options={}) {
 }
 
 function showLogin() {
+  ++authGeneration;
   policyDraft=false;
+  $('acConsequenceApplyCurrent').checked=false;
   document.body.classList.add('loginMode');
   document.body.classList.remove('loginAuthenticated');
   const loginView=$('loginView');
@@ -6932,8 +6938,13 @@ async function checkSession() {
   try{
     const s=await api('/api/session',{cache:'no-store'});
     if(generation!==authGeneration)return;
+    if(typeof s?.authenticated!=='boolean')throw new Error('Invalid session response');
     if(s.authenticated)showApp(s);else showLogin();
-  }catch{if(generation===authGeneration)showLogin();}
+  }catch{
+    if(generation!==authGeneration)return;
+    if($('app').style.display==='block')markConnection(false);
+    else showLogin();
+  }
 }
 
 $('loginPassToggle')?.addEventListener('click',()=>{
@@ -6964,9 +6975,20 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 
 $('logoutBtn').onclick=async()=>{
-  ++authGeneration;
-  try{await api('/api/logout',{method:'POST',body:'{}'});}catch{}
-  showLogin();
+  if(policyDraft&&!confirm('Log out and discard unsaved enforcement edits?'))return;
+  const generation=++authGeneration;
+  $('logoutBtn').disabled=true;
+  try{
+    const result=await api('/api/logout',{method:'POST',body:'{}'});
+    if(result?.success!==true)throw new Error();
+    showLogin();
+  }catch{
+    if(generation===authGeneration){
+      showLogin();
+      $('loginError').textContent='Logout could not be confirmed. Your session may still be active. Clear site cookies before leaving a shared device.';
+      $('loginError').classList.add('loginErrorActive');
+    }
+  }finally{$('logoutBtn').disabled=false;}
 };
 
 const backToTop=$('backToTop');
@@ -13492,7 +13514,7 @@ let antiCheatSnapshot={};
 let antiCheatForbiddenMods=new Set();
 let antiCheatRequiredMods=new Set();
 let antiCheatConsequenceRules=[];
-let policyDraft=false;
+let policyDraft=false,policySaving=false;
 window.addEventListener('beforeunload',event=>{
   if(!policyDraft)return;
   event.preventDefault();
@@ -14949,7 +14971,7 @@ function renderAntiCheatConsequences(){
   const ro=currentSessionRole==='ReadOnly';
   $('acConsequenceState').textContent=`${antiCheatConsequenceRules.length} rule${antiCheatConsequenceRules.length===1?'':'s'} configured`;
   $('acConsequenceAdd').disabled=ro;
-  $('acConsequenceSave').disabled=ro;
+  $('acConsequenceSave').disabled=ro||policySaving;
   $('acConsequenceApplyCurrent').disabled=ro;
   ['acSimpleForbiddenIdAction','acSimpleForbiddenAction','acSimpleMissingAction','acSimpleSuspiciousAction','acSimpleKickRisk','acSimpleBanRisk','acSimpleDuration','acSimpleEnableRiskBan','acSimpleApply'].forEach(id=>{const e=$(id);if(e)e.disabled=ro;});
   const dis=ro?' disabled':'';
@@ -14988,18 +15010,27 @@ function collectAntiCheatConsequences(){
   });
 }
 async function saveAntiCheatConsequences(){
+  if(policySaving||currentSessionRole==='ReadOnly')return;
   const rules=collectAntiCheatConsequences();
   const disruptive=rules.filter(r=>r.enabled&&r.action!=='Log');
   const applyCurrent=$('acConsequenceApplyCurrent').checked;
   if(disruptive.length&&!confirm(`Save ${rules.length} consequence rule(s)? ${disruptive.length} enabled rule(s) can automatically kick, temporarily ban, or freeze players.`))return;
   if(applyCurrent){const typed=prompt('This can immediately punish currently matching online players. Type APPLY to continue:','');if(typed!=='APPLY')return;}
+  policySaving=true;
+  $('acConsequenceSave').disabled=true;
+  const generation=authGeneration;
   try{
     const d=await api('/api/anticheat/consequences',{method:'POST',body:JSON.stringify({rules,applyCurrent})});
+    if(d?.success!==true)throw new Error('Save unconfirmed. Check the server rules before applying again.');
     if(JSON.stringify(rules)===JSON.stringify(collectAntiCheatConsequences()))policyDraft=false;
     toast(d.message||'Consequence policy saved.','success');
     $('acConsequenceApplyCurrent').checked=false;
     await loadAntiCheat(false);
-  }catch(e){toast(e.message,'error');}
+  }catch(e){if(generation===authGeneration)toast(e.message,'error');}
+  finally{
+    policySaving=false;
+    $('acConsequenceSave').disabled=currentSessionRole==='ReadOnly';
+  }
 }
 $('acConsequenceRows').addEventListener('input',markPolicyDraft);
 $('acConsequenceAdd').onclick=()=>{antiCheatConsequenceRules=collectAntiCheatConsequences();antiCheatConsequenceRules.push(newAntiCheatConsequenceRule());renderAntiCheatConsequences();markPolicyDraft();
