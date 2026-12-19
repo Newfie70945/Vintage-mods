@@ -100,6 +100,65 @@ const html=process.env.PANEL_HTML ? require('node:fs').readFileSync(process.env.
       window.confirm=ask;
       return policyDraft;
     }),false,'confirmed save should clear the draft');
+    const race=await page.evaluate(async()=>{
+      const old=window.fetch,ask=window.confirm;
+      window.confirm=()=>true;
+      let release,reads=0;
+      const snapshot=action=>new Response(JSON.stringify({enabled:true,available:true,
+        consequenceRules:[{triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',action,enabled:true}]}));
+      window.fetch=(url,...args)=>{
+        if(url==='/api/anticheat')return ++reads===1?new Promise(resolve=>release=resolve):Promise.resolve(snapshot('Kick'));
+        if(url==='/api/anticheat/consequences')return Promise.resolve(new Response('{"success":true}'));
+        return old(url,...args);
+      };
+      const pending=loadAntiCheat(false);
+      addAntiCheatPreset('forbidden-kick');
+      const save=saveAntiCheatConsequences();
+      await new Promise(resolve=>setTimeout(resolve,100));
+      release(snapshot('Log'));
+      await Promise.all([pending,save]);
+      window.fetch=old;
+      window.confirm=ask;
+      return [reads,collectAntiCheatConsequences()[0].action];
+    });
+    assert.deepEqual(race,[2,'Kick'],'late pre-save snapshot must not overwrite confirmed rules');
+    const edited=await page.evaluate(async()=>{
+      const old=window.fetch,ask=window.confirm;
+      window.confirm=()=>true;
+      let finish;
+      window.fetch=(url,...args)=>url==='/api/anticheat/consequences'
+        ?new Promise(resolve=>finish=resolve):old(url,...args);
+      const saving=saveAntiCheatConsequences();
+      $('acConsequenceAdd').click();
+      const draft=JSON.stringify(collectAntiCheatConsequences());
+      finish(new Response('{"success":true}'));
+      await saving;
+      window.fetch=old;
+      window.confirm=ask;
+      return [policyDraft,draft===JSON.stringify(collectAntiCheatConsequences()),
+        $('acConsequenceState').textContent.includes('Newer edits')];
+    });
+    assert.deepEqual(edited,[true,true,true],'edits made during a save must survive its refresh');
+    const timeout=await page.evaluate(async()=>{
+      const old=window.fetch,ask=window.confirm,promptBefore=window.prompt,timer=window.setTimeout;
+      window.confirm=()=>true;
+      window.prompt=()=>'APPLY';
+      window.setTimeout=(fn,ms,...args)=>timer(fn,ms===30000?5:ms,...args);
+      let attempts=0;
+      window.fetch=(url,opts)=>url==='/api/anticheat/consequences'?new Promise((resolve,reject)=>{
+        attempts++;
+        opts.signal.addEventListener('abort',()=>reject(new DOMException('Timed out','AbortError')));
+      }):old(url,opts);
+      $('acConsequenceApplyCurrent').checked=true;
+      await saveAntiCheatConsequences();
+      window.fetch=old;
+      window.confirm=ask;
+      window.prompt=promptBefore;
+      window.setTimeout=timer;
+      return [attempts,policyDraft,$('acConsequenceApplyCurrent').checked,$('acConsequenceSave').disabled,
+        $('acConsequenceState').textContent.includes('unconfirmed')];
+    });
+    assert.deepEqual(timeout,[1,true,false,false,true]);
     assert.deepEqual(errors,[]);
     console.log('PASS rejected cookie, login recovery, ID rules, save confirmation, logout and stale responses');
   } finally {await browser.close();}

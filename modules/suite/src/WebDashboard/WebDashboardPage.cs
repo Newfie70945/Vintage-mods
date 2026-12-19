@@ -6746,7 +6746,8 @@ function api(path, options={}) {
   // Coalesce identical GETs already in flight so two UI components asking for the
   // same snapshot do not consume two server workers.
   const generation=authGeneration;
-  const key=generation+path;
+  // A refresh after a confirmed write must never reuse a pre-save snapshot.
+  const key=generation+path+(path==='/api/anticheat'?'#'+policyRevision:'');
   const existing=inFlightDashboardGets.get(key);
   if(existing)return existing;
 
@@ -13514,7 +13515,7 @@ let antiCheatSnapshot={};
 let antiCheatForbiddenMods=new Set();
 let antiCheatRequiredMods=new Set();
 let antiCheatConsequenceRules=[];
-let policyDraft=false,policySaving=false;
+let policyDraft=false,policySaving=false,policyRevision=0;
 window.addEventListener('beforeunload',event=>{
   if(!policyDraft)return;
   event.preventDefault();
@@ -14033,7 +14034,9 @@ async function resolveAllAntiCheatModDbFingerprints(){
 async function loadAntiCheat(showLoading=true){
   if(showLoading)$('acState').textContent='Loading…';
   try{
+    const revision=policyRevision;
     const d=await api('/api/anticheat');
+    if(revision!==policyRevision)return;
     const serverCompanionInstalled=!!d.serverCompanionInstalled;
     const serverCompanionVersionMatches=!!d.serverCompanionVersionMatches;
     const serverCompanionVersion=String(d.serverCompanionVersion||'');
@@ -15018,19 +15021,35 @@ async function saveAntiCheatConsequences(){
   if(applyCurrent){const typed=prompt('This can immediately punish currently matching online players. Type APPLY to continue:','');if(typed!=='APPLY')return;}
   policySaving=true;
   $('acConsequenceSave').disabled=true;
+  $('acConsequenceState').textContent='Saving rules…';
+  // Applying sanctions is a one-shot choice, even if confirmation is lost.
+  $('acConsequenceApplyCurrent').checked=false;
   const generation=authGeneration;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),30000);
   try{
-    const d=await api('/api/anticheat/consequences',{method:'POST',body:JSON.stringify({rules,applyCurrent})});
-    if(d?.success!==true)throw new Error('Save unconfirmed. Check the server rules before applying again.');
-    if(JSON.stringify(rules)===JSON.stringify(collectAntiCheatConsequences()))policyDraft=false;
+    const d=await api('/api/anticheat/consequences',{method:'POST',signal:controller.signal,body:JSON.stringify({rules,applyCurrent})});
+    if(generation!==authGeneration)return;
+    if(d?.success!==true)throw new Error('Save unconfirmed');
+    ++policyRevision;
+    policyDraft=JSON.stringify(rules)!==JSON.stringify(collectAntiCheatConsequences());
+    $('acConsequenceState').textContent=policyDraft?'Submitted rules saved. Newer edits are unsaved.':'Rules saved';
     toast(d.message||'Consequence policy saved.','success');
-    $('acConsequenceApplyCurrent').checked=false;
-    await loadAntiCheat(false);
-  }catch(e){if(generation===authGeneration)toast(e.message,'error');}
-  finally{
+  }catch(e){
+    if(generation===authGeneration){
+      policyDraft=true;
+      const message=e.status>=400&&e.status<500?'Save rejected. '+e.message:
+        'Save unconfirmed. Check server rules and audit history before applying again.';
+      $('acConsequenceState').textContent=message;
+      toast(message,'error');
+    }
+    return;
+  }finally{
+    clearTimeout(timer);
     policySaving=false;
     $('acConsequenceSave').disabled=currentSessionRole==='ReadOnly';
   }
+  await loadAntiCheat(false);
 }
 $('acConsequenceRows').addEventListener('input',markPolicyDraft);
 $('acConsequenceAdd').onclick=()=>{antiCheatConsequenceRules=collectAntiCheatConsequences();antiCheatConsequenceRules.push(newAntiCheatConsequenceRule());renderAntiCheatConsequences();markPolicyDraft();
