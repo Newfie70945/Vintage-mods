@@ -6769,6 +6769,8 @@ function api(path, options={}) {
 
 function showLogin() {
   ++authGeneration;
+  fullRevision=fullBaseline=$('acFullConfigJson').value='';
+  $('acFullConfigState').textContent='Load the configuration to begin.';
   clientEdits.clear();
   $('acClientDraft').textContent='';
   policyDraft=false;
@@ -6978,7 +6980,7 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 
 $('logoutBtn').onclick=async()=>{
-  if((policyDraft||clientEdits.size)&&!confirm('Log out and discard unsaved anti-cheat edits?'))return;
+  if((policyDraft||clientEdits.size||fullDirty())&&!confirm('Log out and discard unsaved anti-cheat edits?'))return;
   const generation=++authGeneration;
   $('logoutBtn').disabled=true;
   try{
@@ -13519,7 +13521,7 @@ let antiCheatRequiredMods=new Set();
 let antiCheatConsequenceRules=[];
 let policyDraft=false,policySaving=false,policyRevision=0;
 window.addEventListener('beforeunload',event=>{
-  if(!policyDraft&&!clientEdits.size)return;
+  if(!policyDraft&&!clientEdits.size&&!fullDirty())return;
   event.preventDefault();
   event.returnValue=true;
 });
@@ -14554,21 +14556,69 @@ async function saveAntiCheatClientSettings(){
   }
   await loadAntiCheat(false);
 }
+let fullRevision='',fullBaseline='',fullBusy=false;
+const fullEditor=$('acFullConfigJson'),fullStatus=$('acFullConfigState');
+function fullDirty(){return fullEditor.value!==fullBaseline;}
+fullEditor.addEventListener('input',()=>fullStatus.textContent=fullDirty()?'Unsaved configuration edits':'No pending edits');
+function setFullBusy(busy){
+  fullBusy=busy;
+  $('acFullConfigLoad').disabled=busy;
+  $('acFullConfigSave').disabled=busy||currentSessionRole==='ReadOnly';
+}
+function parseFullConfig(text){
+  const data=JSON.parse(text);
+  if(!data||Array.isArray(data)||typeof data!=='object'||!Object.keys(data).length)
+    throw new Error('Expected a nonempty configuration object.');
+  return data;
+}
+function acceptFullSnapshot(d,submitted){
+  if(!d?.revision||typeof d.json!=='string')throw new Error('Missing configuration snapshot.');
+  parseFullConfig(d.json);
+  fullRevision=d.revision;
+  fullBaseline=d.json.replace(/\r\n?/g,'\n');
+  if(fullEditor.value===submitted)fullEditor.value=fullBaseline;
+}
 async function loadAntiCheatFullConfig(){
-  if(!$('acFullConfigJson'))return;
-  $('acFullConfigState').textContent='Loading…';
-  try{const d=await api('/api/anticheat/full-config');$('acFullConfigJson').value=String(d.json||'{}');$('acFullConfigState').textContent='Loaded current configuration.';}catch(e){$('acFullConfigState').textContent='Load failed';toast(e.message,'error');}
+  if(fullBusy||fullDirty()&&!confirm('Discard unsaved full configuration edits and reload?'))return;
+  const generation=authGeneration,initial=fullEditor.value;
+  setFullBusy(true);
+  fullStatus.textContent='Loading…';
+  try{
+    const d=await api('/api/anticheat/full-config',{cache:'no-store'});
+    if(generation!==authGeneration)return;
+    if(initial!==fullEditor.value){fullStatus.textContent='Load skipped. Edits made during loading were kept.';return;}
+    acceptFullSnapshot(d,initial);
+    fullStatus.textContent='Loaded current configuration.';
+  }catch(e){if(generation===authGeneration)fullStatus.textContent='Load failed. '+e.message;}
+  finally{setFullBusy(false);}
 }
 function formatAntiCheatFullConfig(){
-  try{$('acFullConfigJson').value=JSON.stringify(JSON.parse($('acFullConfigJson').value||'{}'),null,2);$('acFullConfigState').textContent='JSON formatted.';}catch(e){toast('Invalid JSON: '+e.message,'error');}
+  try{fullEditor.value=JSON.stringify(parseFullConfig(fullEditor.value),null,2);fullEditor.dispatchEvent(new Event('input'));}
+  catch(e){fullStatus.textContent=e.message;}
 }
 async function saveAntiCheatFullConfig(){
-  if(currentSessionRole==='ReadOnly')return;
-  let json=$('acFullConfigJson').value||'';
-  try{json=JSON.stringify(JSON.parse(json),null,2);$('acFullConfigJson').value=json;}catch(e){toast('Invalid JSON: '+e.message,'error');return;}
-  const typed=await panelPrompt('This saves the complete Anti-Cheat configuration and can immediately change live protection behavior.','',{title:'Save full anti-cheat configuration',requiredText:'SAVE',accept:'Save configuration'});if(typed!=='SAVE')return;
-  const btn=$('acFullConfigSave');if(btn){btn.disabled=true;btn.textContent='Saving…';}
-  try{const d=await api('/api/anticheat/full-config',{method:'POST',body:JSON.stringify({json})});toast(d.message||'Full Anti-Cheat configuration saved.','success');$('acFullConfigState').textContent='Saved.';await loadAntiCheat(false);await loadAntiCheatFullConfig();}catch(e){toast(e.message,'error');$('acFullConfigState').textContent='Save failed.';}finally{if(btn){btn.disabled=currentSessionRole==='ReadOnly';btn.textContent='Save Full Configuration';}}
+  if(fullBusy||currentSessionRole==='ReadOnly')return;
+  if(!fullRevision){fullStatus.textContent='Load the current configuration before editing. Copy any draft first.';return;}
+  const generation=authGeneration,json=fullEditor.value;
+  try{parseFullConfig(json);}catch(e){fullStatus.textContent=e.message;return;}
+  setFullBusy(true);
+  let timer;
+  try{
+    const typed=await panelPrompt('This saves the complete Anti-Cheat configuration and can immediately change live protection behavior.','',{title:'Save full anti-cheat configuration',requiredText:'SAVE',accept:'Save configuration'});if(typed!=='SAVE'||generation!==authGeneration)return;
+    const controller=new AbortController();
+    timer=setTimeout(()=>controller.abort(),30000);
+    fullStatus.textContent='Saving…';
+    const d=await api('/api/anticheat/full-config',{method:'POST',signal:controller.signal,body:JSON.stringify({json,revision:fullRevision})});
+    if(generation!==authGeneration)return;
+    if(d?.success!==true)throw new Error('Unconfirmed');
+    acceptFullSnapshot(d,json);
+    ++policyRevision;
+    fullStatus.textContent=fullDirty()?'Saved. Newer edits are unsaved.':'Saved.';
+  }catch(e){
+    if(generation===authGeneration)fullStatus.textContent=[400,409].includes(e.status)?e.message:'Save unconfirmed. Check audit history before retrying.';
+    return;
+  }finally{clearTimeout(timer);setFullBusy(false);}
+  await loadAntiCheat(false);
 }
 async function saveAntiCheatModuleState(){
   const enabled=!!$('acModuleEnabled').checked;

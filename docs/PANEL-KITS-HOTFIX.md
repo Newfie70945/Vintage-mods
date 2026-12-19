@@ -1,6 +1,13 @@
-# Suite 1.2.57 • ms11-panel-kits6
+# Suite 1.2.57 • ms11-panel-kits7
 
 This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 1.1.14. The seven-mod bundle includes AntiCheat Client 1.1.30, ChatGuard 2.1.7, Discord Link 1.0.17, Player List 1.1.4 and MOTD 2.1.8. The first four companions received version updates only. MOTD retains its previous build version.
+
+## Revision 7
+
+- Load the full anti-cheat configuration before editing. The server rejects outdated saves with HTTP 409. Copy your draft before reloading, then merge your edits into the current settings.
+- Reload the WebPanel after upgrading. Scripts posting to `/api/anticheat/full-config` must send the `revision` returned by GET alongside `json`. This applies only to full replacements.
+- The editor preserves changes made during a save, warns before discarding a draft and clears the editor on sign-out. A confirmed save returns the server-normalized values directly.
+- Replace Suite and Optimizer together. Other module ZIPs are unchanged from revision 6.
 
 ## Revision 6
 
@@ -29,7 +36,7 @@ This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 
 2. Extract the outer archive. Replace the previous Suite ZIP on the server and on clients that run the Suite GUI. Remove the old 1.2.56 ZIP.
 3. If you run Optimizer 1.1.13, replace its ZIP on the server with the paired 1.1.14 ZIP. It remains optional. The repository build implements its own barrel checks and adaptive budget. Full parity with the separately built public 1.1.12 has not been established.
 4. If updating AntiCheat Client, coordinate the server and player upgrade to 1.1.30. Servers requiring an exact version may deny older clients. If approved-build locking is active, enroll the new trusted client hash before rollout. Retain your previous trusted build for rollback.
-5. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits6. Keep the previous pair for rollback.
+5. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits7. Keep the previous pair for rollback.
 
 ## Client build verification
 

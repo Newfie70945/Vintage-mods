@@ -74,7 +74,7 @@ catch(TargetInvocationException ex) when(ex.InnerException is InvalidDataExcepti
 Console.WriteLine("PASS generated ID, trailing comma and rejection of conflicting IDs");
 
 // Use the actual Suite HTTP parser, router, password hashing and cookie handling.
-// The only game dependencies used on these three routes are logging and feature flags.
+// Run queued game-thread callbacks inline against a temporary in-memory configuration.
 const BindingFlags hidden=BindingFlags.NonPublic|BindingFlags.Instance;
 var web=mod.GetType("BlockLogger.WebDashboard.WebDashboardService",true)!;
 var parameters=web.GetConstructors().Single().GetParameters();
@@ -91,7 +91,7 @@ listener.Start();
 using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(20));
 using var clientHttp=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip});
 clientHttp.BaseAddress=new Uri($"http://{listener.LocalEndpoint}/");
-async Task<string> Request(HttpRequestMessage msg)
+async Task<string> Request(HttpRequestMessage msg, HttpStatusCode expected=HttpStatusCode.OK)
 {
     var response=clientHttp.SendAsync(msg,deadline.Token);
     using(var socket=await listener.AcceptTcpClientAsync(deadline.Token))
@@ -103,7 +103,7 @@ async Task<string> Request(HttpRequestMessage msg)
         await (Task)web.GetMethod("RouteAsync",hidden)!.Invoke(service,[stream,request,IPAddress.Loopback,deadline.Token])!;
     }
     using var result=await response;
-    result.EnsureSuccessStatusCode();
+    Check(result.StatusCode==expected,$"{msg.RequestUri} returned {result.StatusCode}, expected {expected}");
     return await result.Content.ReadAsStringAsync();
 }
 Check((await Request(new(HttpMethod.Get,"/"))).Contains("id=\"loginForm\""),"compressed dashboard");
@@ -111,6 +111,22 @@ Check((await Request(new(HttpMethod.Get,"/api/session"))).Contains("\"authentica
 var login=await Request(new(HttpMethod.Post,"/api/login"){Content=new StringContent("""{"username":"admin","password":"local-test-password"}""",Encoding.UTF8,"application/json")});
 var session=await Request(new(HttpMethod.Get,"/api/session"));
 Check(login.Contains("csrfToken")&&session.Contains("\"authenticated\":true"),"login and session cookie");
+var acField=module.GetType().GetField("antiCheatService",hidden)!;
+var acService=RuntimeHelpers.GetUninitializedObject(acField.FieldType);
+var configField=acField.FieldType.GetField("config",hidden)!;
+configField.SetValue(acService,Activator.CreateInstance(configField.FieldType));
+acField.SetValue(module,acService);
+const string fullRoute="/api/anticheat/full-config";
+var snapshot=await Request(new(HttpMethod.Get,fullRoute));
+using var document=System.Text.Json.JsonDocument.Parse(snapshot);
+Check(document.RootElement.GetProperty("revision").GetString()?.Length==64,"configuration revision");
+using var authDoc=System.Text.Json.JsonDocument.Parse(login);
+var stale=new HttpRequestMessage(HttpMethod.Post,fullRoute){
+    Content=new StringContent("""{"json":"{}","revision":"old"}""",Encoding.UTF8,"application/json")};
+stale.Headers.Add("X-CSRF-Token",authDoc.RootElement.GetProperty("csrfToken").GetString());
+await Request(stale,HttpStatusCode.Conflict);
+Check(snapshot==await Request(new(HttpMethod.Get,fullRoute)),"stale save changed configuration");
+Console.WriteLine("PASS full configuration conflict preserved server settings");
 Console.WriteLine("PASS real loopback dashboard, anonymous check, password login and session cookie");
 
 // Start the real accept loop with a transient port collision, then recover.
@@ -142,6 +158,9 @@ finally { Lifecycle("StopListener"); }
 
 public class Stub:DispatchProxy
 {
-    protected override object? Invoke(MethodInfo? method,object?[]? values) =>
-        method!.Name=="get_Logger" ? Create(method.ReturnType,typeof(Stub)) : null;
+    protected override object? Invoke(MethodInfo? method,object?[]? values)
+    {
+        if(method!.Name=="EnqueueMainThreadTask") ((Action)values![0]!)();
+        return method.Name is "get_Logger" or "get_Event" ? Create(method.ReturnType,typeof(Stub)) : null;
+    }
 }

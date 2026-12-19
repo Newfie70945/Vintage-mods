@@ -4804,12 +4804,14 @@ public sealed partial class WebDashboardService : IDisposable
         }
 
 
+        static string ConfigRevision(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
         if (request.Method == "GET" && path == "/api/anticheat/full-config")
         {
             var json = await RunOnMainThreadAsync(
                 () => module.AntiCheat?.GetFullConfigJson() ?? "{}",
                 "web-anticheat-full-config-read").ConfigureAwait(false);
-            await WriteJsonAsync(stream, 200, new { json }, cancellationToken).ConfigureAwait(false);
+            await WriteJsonAsync(stream, 200, new { json, revision = ConfigRevision(json) }, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -4823,10 +4825,19 @@ public sealed partial class WebDashboardService : IDisposable
                 return;
             }
             var result = await RunOnMainThreadAsync(
-                () => module.AntiCheat?.SaveFullConfigJson(payload?.Json ?? "") ?? (Success: false, Message: "Anti-cheat service is unavailable."),
+                () =>
+                {
+                    // Compare and write in the same game-thread callback.
+                    var service = module.AntiCheat;
+                    if (service == null) return (Success: false, Message: "Anti-cheat service is unavailable.", Conflict: false, Json: "");
+                    if (payload == null || payload.Revision != ConfigRevision(service.GetFullConfigJson()))
+                        return (Success: false, Message: "Configuration changed or revision missing. Copy your draft, reload and merge changes before saving.", Conflict: true, Json: "");
+                    var saved = service.SaveFullConfigJson(payload.Json);
+                    return (Success: saved.Success, Message: saved.Message, Conflict: false, Json: saved.Success ? service.GetFullConfigJson() : "");
+                },
                 "web-anticheat-full-config-save").ConfigureAwait(false);
             RecordWebAudit("anticheat-full-config", "full editable configuration", result.Success ? "Success" : result.Message, remoteText, requestActor);
-            await WriteJsonAsync(stream, result.Success ? 200 : 400, new { success = result.Success, message = result.Message }, cancellationToken).ConfigureAwait(false);
+            await WriteJsonAsync(stream, result.Success ? 200 : result.Conflict ? 409 : 400, new { success = result.Success, message = result.Message, json = result.Json, revision = ConfigRevision(result.Json) }, cancellationToken).ConfigureAwait(false);
             return;
         }
 

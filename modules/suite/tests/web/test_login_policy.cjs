@@ -27,6 +27,46 @@ const html=process.env.PANEL_HTML ? require('node:fs').readFileSync(process.env.
     cookies=true;
     await login();
     await page.waitForSelector('#app');
+    const full=await page.evaluate(async()=>{
+      const original=window.fetch,ask=window.confirm,dialog=window.panelPrompt;
+      window.panelPrompt=async()=>'SAVE';
+      let reads=0,writes=0,finish;
+      window.fetch=(url,opts)=> {
+        if(url!=='/api/anticheat/full-config')return original(url,opts);
+        if(opts.method!=='POST'){
+          reads++;
+          return Promise.resolve(Response.json({revision:'one',json:'{"limit":1}'}));
+        }
+        const body=JSON.parse(opts.body);
+        writes++;
+        if(body.revision!=='one')throw new Error('Missing revision');
+        if(writes===1)return Promise.resolve(Response.json({message:'Configuration changed'},{status:409}));
+        return new Promise(resolve=>finish=()=>resolve(Response.json({success:true,revision:'two',json:body.json})));
+      };
+      await loadAntiCheatFullConfig();
+      fullEditor.value='{}';
+      await saveAntiCheatFullConfig();
+      const invalid=writes;
+      fullEditor.value='{"limit":2}';
+      await saveAntiCheatFullConfig();
+      const conflict=[fullStatus.textContent,fullEditor.value,fullDirty()];
+      window.confirm=()=>false;
+      await loadAntiCheatFullConfig();
+      const pending=saveAntiCheatFullConfig();
+      await Promise.resolve();
+      await saveAntiCheatFullConfig();
+      fullEditor.value='{"limit":3}';
+      finish();
+      await pending;
+      const result=[invalid,conflict,reads,writes,fullEditor.value,fullDirty(),fullRevision];
+      window.confirm=()=>true;
+      await loadAntiCheatFullConfig();
+      window.fetch=original;
+      window.confirm=ask;
+      window.panelPrompt=dialog;
+      return result;
+    });
+    assert.deepEqual(full,[0,['Configuration changed','{"limit":2}',true],1,2,'{"limit":3}',true,'two']);
     const client=await page.evaluate(async()=>{
       await loadAntiCheat(false);
       const original=window.fetch,ask=window.confirm;
