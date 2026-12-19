@@ -21,7 +21,7 @@ public static class KnownPatchCompatibility
     private const string Suite156 = "7543c94595f4a1826e1e8a6db00dacb77a327ceee16e5373af2d71c1719f350c";
     private const string Suite156Admin = "4f222ce8b64262296d12c2773a6c4adf78f5631a27a50e022ceea90d5816ba23";
     private const string Suite156PerformancePreview = "ef42e3de287ebf89f5aee3d7beb9a520aace165f0defb9f8559db6a126832cd7";
-    private const string Suite157 = "d792525e085a51982ee9734a83fbfd617b6029b605c1cdab12491cd9c7998e26";
+    private const string Suite157 = "ef701cd0c6a9d4c7bd5943acc123ad8cf3810e5be0d4998193a4ba983ab08b81";
     private const string Suite156Recovery = "59221fa86860df79a07e4515c68c0d98a94d15334d270d6db5b46f71bc39d94b";
     private const string Suite156PanelKits = "5ad5fa61b0e3086fffb44c148091b320acde06d7d70d324a02468695c7599fe4";
     private static readonly string[] Arl = [

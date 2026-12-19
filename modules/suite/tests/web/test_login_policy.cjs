@@ -27,6 +27,50 @@ const html=process.env.PANEL_HTML ? require('node:fs').readFileSync(process.env.
     cookies=true;
     await login();
     await page.waitForSelector('#app');
+    const client=await page.evaluate(async()=>{
+      await loadAntiCheat(false);
+      const original=window.fetch,ask=window.confirm;
+      window.confirm=()=>true;
+      const delay=$('acClientHelloGrace'),required=$('acRequireClient');
+      function edit(value){
+        delay.value=value;
+        delay.dispatchEvent(new Event('input'));
+      }
+      required.click();
+      edit('135');
+      $('acHeartbeatTimeout').value='555';
+      await loadAntiCheat(false);
+      const refreshed=[required.checked,delay.value,$('acHeartbeatTimeout').value,
+        !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))];
+      let writes=0,finish;
+      window.fetch=(url,...args)=>{
+        if(url!=='/api/anticheat/client-settings')return original(url,...args);
+        writes++;
+        if(writes===1)return Promise.resolve(new Response('{}'));
+        return new Promise(resolve=>finish=()=>resolve(new Response('{"success":true}')));
+      };
+      edit('1');
+      await saveAntiCheatClientSettings();
+      const invalid=writes;
+      edit('135');
+      await saveAntiCheatClientSettings();
+      const failed=[clientEdits.size,$('acClientDraft').textContent.includes('unconfirmed')];
+      const saving=saveAntiCheatClientSettings();
+      edit('160');
+      await loadAntiCheat(false);
+      const locked=$('acClientSettingsSave').disabled;
+      await saveAntiCheatClientSettings();
+      finish();
+      await saving;
+      const result=[refreshed,invalid,failed,locked,writes,delay.value,[...clientEdits.keys()]];
+      const last=saveAntiCheatClientSettings();
+      finish();
+      await last;
+      window.fetch=original;
+      window.confirm=ask;
+      return [...result,clientEdits.size];
+    });
+    assert.deepEqual(client,[[true,'135','180',true],0,[2,true],true,2,'160',['acClientHelloGrace'],0]);
     const rules=await page.evaluate(()=>{
       applySimpleAntiCheatEnforcement();
       const setup=collectAntiCheatConsequences();

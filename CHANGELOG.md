@@ -2,6 +2,7 @@
 
 ## Server Essentials Suite 1.2.57 and Server Optimizer 1.1.14
 
+- Client scan settings preserve individual edits through live refreshes and interrupted saves, validate timing limits, and prevent duplicate submissions.
 - Enforcement saves ignore outdated refreshes, retain edits on timeout and reset the option to apply actions to online players after each submission.
 - WebPanel keeps enforcement edits through failed connection checks, blocks duplicate saves, warns on unconfirmed logout and ignores late responses from previous sessions.
 - WebPanel retries failed socket binds, restores the working endpoint after a failed change, checks login cookies, and keeps unsaved enforcement edits during refreshes. In-game settings defer redraws.

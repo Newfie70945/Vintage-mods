@@ -3886,7 +3886,7 @@ __NSS_RETENTION_HTML__
           <div class="compactNote" style="margin-top:8px"><b>Quarantine behavior:</b> interaction blocking now defaults <b>OFF</b>. The integrity scan still runs normally, but joining players can immediately break, place, use blocks, and interact with entities. Enable this only if you intentionally want players quarantined until startup verification releases them.</div>
         </div>
       </div>
-      <div class="toolbar" style="margin-top:10px"><button id="acClientSettingsSave" class="primary">Save Client Scan Settings</button><div class="spacer"></div><span class="small">Defaults are intentionally more tolerant than the earlier timing profile: 90s hello + 60s recovery, 180s heartbeat, 300s startup window, 900s hard limit.</span></div>
+      <div class="toolbar" style="margin-top:10px"><button id="acClientSettingsSave" class="primary">Save Client Scan Settings</button><span id="acClientDraft" role="status" class="small"></span><div class="spacer"></div><span class="small">Defaults are intentionally more tolerant than the earlier timing profile: 90s hello + 60s recovery, 180s heartbeat, 300s startup window, 900s hard limit.</span></div>
     </div>
     <div id="acMetrics" class="grid perfSection"></div>
     <div id="acCoverage" class="card perfSection"><div class="cardHeader"><h3>Coverage & Freshness</h3><div class="spacer"></div><span class="small">Live quality of the evidence feeding the Anti-Cheat decisions.</span></div><div id="acCoverageGrid" class="grid"></div></div>
@@ -6769,6 +6769,8 @@ function api(path, options={}) {
 
 function showLogin() {
   ++authGeneration;
+  clientEdits.clear();
+  $('acClientDraft').textContent='';
   policyDraft=false;
   $('acConsequenceApplyCurrent').checked=false;
   document.body.classList.add('loginMode');
@@ -6976,7 +6978,7 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 
 $('logoutBtn').onclick=async()=>{
-  if(policyDraft&&!confirm('Log out and discard unsaved enforcement edits?'))return;
+  if((policyDraft||clientEdits.size)&&!confirm('Log out and discard unsaved anti-cheat edits?'))return;
   const generation=++authGeneration;
   $('logoutBtn').disabled=true;
   try{
@@ -13517,7 +13519,7 @@ let antiCheatRequiredMods=new Set();
 let antiCheatConsequenceRules=[];
 let policyDraft=false,policySaving=false,policyRevision=0;
 window.addEventListener('beforeunload',event=>{
-  if(!policyDraft)return;
+  if(!policyDraft&&!clientEdits.size)return;
   event.preventDefault();
   event.returnValue=true;
 });
@@ -14051,29 +14053,34 @@ async function loadAntiCheat(showLoading=true){
     if($('acModuleEnabled'))$('acModuleEnabled').disabled=currentSessionRole==='ReadOnly';
     if($('acModuleSave'))$('acModuleSave').disabled=currentSessionRole==='ReadOnly';
     if($('acModuleState'))$('acModuleState').innerHTML=d.enabled?(d.available?'<span class="good"><b>ENABLED</b></span>':'<span class="bad"><b>ENABLED / UNAVAILABLE</b></span>'):'<span class="muted"><b>DISABLED</b></span>';
-    if($('acRequireClient'))$('acRequireClient').checked=!!d.requireClient;
-    if($('acStartupGateEnabled'))$('acStartupGateEnabled').checked=!!d.startupIntegrityGateEnabled;
-    if($('acStartupGateBlockInteractions'))$('acStartupGateBlockInteractions').checked=!!d.startupIntegrityGateBlockWorldInteractions;
-    if($('acStartupGateRequireClean'))$('acStartupGateRequireClean').checked=!!d.startupIntegrityGateRequireClean;
-    if($('acStartupGateDisconnectFailure'))$('acStartupGateDisconnectFailure').checked=!!d.startupIntegrityGateDisconnectOnFailure;
-    if($('acStartupGateNoticeCooldown')&&!$('acStartupGateNoticeCooldown').matches(':focus'))$('acStartupGateNoticeCooldown').value=String(Number(d.startupIntegrityGateNoticeCooldownSeconds||4));
-    if($('acClientModDbVerification'))$('acClientModDbVerification').checked=!!d.clientModDbVerificationEnabled;
-    if($('acStrictClientModDbEnforcement'))$('acStrictClientModDbEnforcement').checked=!!d.strictClientModDbEnforcementEnabled;
-    if($('acRequireHardenedCapabilities'))$('acRequireHardenedCapabilities').checked=!!d.requireHardenedClientCapabilities;
-    if($('acRequireCurrentClientRelease'))$('acRequireCurrentClientRelease').checked=!!d.requireCurrentClientRelease;
-    if($('acClientHelloGrace')&&!$('acClientHelloGrace').matches(':focus'))$('acClientHelloGrace').value=String(Number(d.clientHelloGraceSeconds||90));
-    if($('acClientHelloDisconnectDelay')&&!$('acClientHelloDisconnectDelay').matches(':focus'))$('acClientHelloDisconnectDelay').value=String(Number(d.clientHelloDisconnectDelaySeconds||60));
-    if($('acHeartbeatTimeout')&&!$('acHeartbeatTimeout').matches(':focus'))$('acHeartbeatTimeout').value=String(Number(d.heartbeatTimeoutSeconds||180));
-    if($('acRoutineChallengeTimeout')&&!$('acRoutineChallengeTimeout').matches(':focus'))$('acRoutineChallengeTimeout').value=String(Number(d.challengeTimeoutSeconds||30));
-    if($('acStartupChallengeTimeout')&&!$('acStartupChallengeTimeout').matches(':focus'))$('acStartupChallengeTimeout').value=String(Number(d.startupChallengeTimeoutSeconds||300));
-    if($('acStartupHeartbeatExtension')&&!$('acStartupHeartbeatExtension').matches(':focus'))$('acStartupHeartbeatExtension').value=String(Number(d.startupChallengeHeartbeatExtensionSeconds||120));
-    if($('acStartupHardLimit')&&!$('acStartupHardLimit').matches(':focus'))$('acStartupHardLimit').value=String(Number(d.startupChallengeHardLimitSeconds||900));
-    if($('acRescanMinutes')&&!$('acRescanMinutes').matches(':focus'))$('acRescanMinutes').value=String(Number(d.rescanMinutes||15));
-    if($('acRuntimeRescanOnChange'))$('acRuntimeRescanOnChange').checked=!!d.runtimeRescanOnChange;
-    if($('acRuntimeChangeCooldown')&&!$('acRuntimeChangeCooldown').matches(':focus'))$('acRuntimeChangeCooldown').value=String(Number(d.runtimeChangeRescanCooldownSeconds||30));
+    if(currentSessionRole==='ReadOnly'){
+      clientEdits.clear();
+      $('acClientDraft').textContent='';
+    }
+    if(!clientEdits.has('acRequireClient'))$('acRequireClient').checked=!!d.requireClient;
+    if(!clientEdits.has('acStartupGateEnabled'))$('acStartupGateEnabled').checked=!!d.startupIntegrityGateEnabled;
+    if(!clientEdits.has('acStartupGateBlockInteractions'))$('acStartupGateBlockInteractions').checked=!!d.startupIntegrityGateBlockWorldInteractions;
+    if(!clientEdits.has('acStartupGateRequireClean'))$('acStartupGateRequireClean').checked=!!d.startupIntegrityGateRequireClean;
+    if(!clientEdits.has('acStartupGateDisconnectFailure'))$('acStartupGateDisconnectFailure').checked=!!d.startupIntegrityGateDisconnectOnFailure;
+    if(!clientEdits.has('acStartupGateNoticeCooldown')&&!$('acStartupGateNoticeCooldown').matches(':focus'))$('acStartupGateNoticeCooldown').value=String(Number(d.startupIntegrityGateNoticeCooldownSeconds||4));
+    if(!clientEdits.has('acClientModDbVerification'))$('acClientModDbVerification').checked=!!d.clientModDbVerificationEnabled;
+    if(!clientEdits.has('acStrictClientModDbEnforcement'))$('acStrictClientModDbEnforcement').checked=!!d.strictClientModDbEnforcementEnabled;
+    if(!clientEdits.has('acRequireHardenedCapabilities'))$('acRequireHardenedCapabilities').checked=!!d.requireHardenedClientCapabilities;
+    if(!clientEdits.has('acRequireCurrentClientRelease'))$('acRequireCurrentClientRelease').checked=!!d.requireCurrentClientRelease;
+    if(!clientEdits.has('acClientHelloGrace')&&!$('acClientHelloGrace').matches(':focus'))$('acClientHelloGrace').value=String(Number(d.clientHelloGraceSeconds||90));
+    if(!clientEdits.has('acClientHelloDisconnectDelay')&&!$('acClientHelloDisconnectDelay').matches(':focus'))$('acClientHelloDisconnectDelay').value=String(Number(d.clientHelloDisconnectDelaySeconds||60));
+    if(!clientEdits.has('acHeartbeatTimeout')&&!$('acHeartbeatTimeout').matches(':focus'))$('acHeartbeatTimeout').value=String(Number(d.heartbeatTimeoutSeconds||180));
+    if(!clientEdits.has('acRoutineChallengeTimeout')&&!$('acRoutineChallengeTimeout').matches(':focus'))$('acRoutineChallengeTimeout').value=String(Number(d.challengeTimeoutSeconds||30));
+    if(!clientEdits.has('acStartupChallengeTimeout')&&!$('acStartupChallengeTimeout').matches(':focus'))$('acStartupChallengeTimeout').value=String(Number(d.startupChallengeTimeoutSeconds||300));
+    if(!clientEdits.has('acStartupHeartbeatExtension')&&!$('acStartupHeartbeatExtension').matches(':focus'))$('acStartupHeartbeatExtension').value=String(Number(d.startupChallengeHeartbeatExtensionSeconds||120));
+    if(!clientEdits.has('acStartupHardLimit')&&!$('acStartupHardLimit').matches(':focus'))$('acStartupHardLimit').value=String(Number(d.startupChallengeHardLimitSeconds||900));
+    if(!clientEdits.has('acRescanMinutes')&&!$('acRescanMinutes').matches(':focus'))$('acRescanMinutes').value=String(Number(d.rescanMinutes||15));
+    if(!clientEdits.has('acRuntimeRescanOnChange'))$('acRuntimeRescanOnChange').checked=!!d.runtimeRescanOnChange;
+    if(!clientEdits.has('acRuntimeChangeCooldown')&&!$('acRuntimeChangeCooldown').matches(':focus'))$('acRuntimeChangeCooldown').value=String(Number(d.runtimeChangeRescanCooldownSeconds||30));
     if($('acClientSettingsState'))$('acClientSettingsState').innerHTML=`Startup gate <b>${d.startupIntegrityGateEnabled?'ON':'OFF'}</b> · interaction quarantine <b>${d.startupIntegrityGateBlockWorldInteractions?'ON':'OFF'}</b> · ModDB <b>${d.clientModDbVerificationEnabled?'ON':'OFF'}</b> · strict DB <b>${d.strictClientModDbEnforcementEnabled?'KICK':'OFF'}</b> · server client v${esc(expectedClientVersion||'unknown')} <b>${d.requireCurrentClientRelease?'MATCH REQUIRED':'advisory'}</b> · hardened <b>${d.requireHardenedClientCapabilities?'REQUIRED':'compatible'}</b> · startup ${Number(d.startupChallengeTimeoutSeconds||0)}s → hard ${Number(d.startupChallengeHardLimitSeconds||0)}s · hello ${Number(d.clientHelloGraceSeconds||0)}s + ${Number(d.clientHelloDisconnectDelaySeconds||0)}s`;
     if($('acServerVersionRequirementNote'))$('acServerVersionRequirementNote').innerHTML=`<b>Dynamic version match:</b> server companion detected as <b>v${esc(expectedClientVersion||'unknown')}</b>. When enabled, clients must report that same semantic version. Upgrading the server companion automatically changes this requirement; protocol and hardened-capability checks remain separate.`;
-    ['acRequireClient','acClientModDbVerification','acStrictClientModDbEnforcement','acRequireCurrentClientRelease','acRequireHardenedCapabilities','acStartupGateEnabled','acStartupGateBlockInteractions','acStartupGateRequireClean','acStartupGateDisconnectFailure','acStartupGateNoticeCooldown','acClientHelloGrace','acClientHelloDisconnectDelay','acHeartbeatTimeout','acRoutineChallengeTimeout','acStartupChallengeTimeout','acStartupHeartbeatExtension','acStartupHardLimit','acRescanMinutes','acRuntimeRescanOnChange','acRuntimeChangeCooldown','acClientSettingsSave'].forEach(id=>{if($(id))$(id).disabled=currentSessionRole==='ReadOnly';});
+    clientFields.forEach(id=>$(id).disabled=currentSessionRole==='ReadOnly');
+    $('acClientSettingsSave').disabled=clientSaving||currentSessionRole==='ReadOnly';
     const forbidden=(d.forbiddenModIds||[]).map(x=>String(x||'').toLowerCase()).filter(Boolean);
     const required=(d.requiredClientModIds||[]).map(x=>String(x||'').toLowerCase()).filter(Boolean);
     const approved=(d.approvedClientBuildHashes||[]).map(x=>String(x||'').toLowerCase()).filter(Boolean);
@@ -14495,22 +14502,57 @@ function collectAntiCheatClientSettings(){
     runtimeChangeRescanCooldownSeconds:Math.round(acNum('acRuntimeChangeCooldown',30))
   };
 }
+const clientFields=['acRequireClient','acClientModDbVerification','acStrictClientModDbEnforcement','acRequireCurrentClientRelease','acRequireHardenedCapabilities','acStartupGateEnabled','acStartupGateBlockInteractions','acStartupGateRequireClean','acStartupGateDisconnectFailure','acStartupGateNoticeCooldown','acClientHelloGrace','acClientHelloDisconnectDelay','acHeartbeatTimeout','acRoutineChallengeTimeout','acStartupChallengeTimeout','acStartupHeartbeatExtension','acStartupHardLimit','acRescanMinutes','acRuntimeRescanOnChange','acRuntimeChangeCooldown'];
+const clientEdits=new Map();
+let clientSaving=false;
+for(const id of clientFields){
+  $(id).addEventListener('input',()=>{
+    clientEdits.set(id,Symbol());
+    $('acClientDraft').textContent='Unsaved client scan settings';
+  });
+}
 async function saveAntiCheatClientSettings(){
-  if(currentSessionRole==='ReadOnly')return;
+  if(clientSaving||currentSessionRole==='ReadOnly')return;
+  for(const id of clientFields){
+    const input=$(id);
+    if(input.type==='number'&&(!input.value||!input.reportValidity())){
+      input.focus();
+      $('acClientDraft').textContent='Enter a whole number from '+input.min+' to '+input.max+' in the highlighted field.';
+      return;
+    }
+  }
   const payload=collectAntiCheatClientSettings();
   if(!payload.requireClient&&!confirm('Client requirement is OFF. Players without Client Integrity will no longer be disconnected by the Anti-Cheat missing-client watchdog. Continue?'))return;
   if(!payload.clientModDbVerificationEnabled&&!confirm('Turn OFF official ModDB client-mod verification? Local inventory/blacklist checks remain, but modified copies of allowed ModDB releases will no longer be automatically compared to official fingerprints.'))return;
   if(payload.strictClientModDbEnforcementEnabled&&!antiCheatSnapshot.strictClientModDbEnforcementEnabled&&!confirm('Enable strict client-mod database enforcement now? Any reported third-party mod that does not exactly match the server baseline, an approved custom fingerprint, or an official same-version ModDB fingerprint will be kicked.'))return;
   if(payload.requireCurrentClientRelease&&!antiCheatSnapshot.requireCurrentClientRelease){const required=String(antiCheatSnapshot.expectedClientVersion||antiCheatSnapshot.serverCompanionVersion||'the server-installed version');if(!confirm(`Require every client to match server-installed Client Integrity v${required} now? Clients reporting a different semantic version will fail the startup compatibility gate until they install the same version.`))return;}
   if(payload.requireHardenedClientCapabilities&&!antiCheatSnapshot.requireHardenedClientCapabilities&&!confirm('Require hardened report-hash v2 and bound-heartbeat support now? Clients missing those capabilities will fail the startup compatibility gate.'))return;
-  const btn=$('acClientSettingsSave');
-  if(btn){btn.disabled=true;btn.dataset.originalText=btn.textContent;btn.textContent='Saving…';}
+  const btn=$('acClientSettingsSave'),status=$('acClientDraft');
+  const submitted=new Map(clientEdits),generation=authGeneration;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),30000);
+  clientSaving=btn.disabled=true;
+  status.textContent='Saving…';
   try{
-    const d=await api('/api/anticheat/client-settings',{method:'POST',body:JSON.stringify(payload)});
+    const d=await api('/api/anticheat/client-settings',{method:'POST',signal:controller.signal,body:JSON.stringify(payload)});
+    if(generation!==authGeneration)return;
+    if(d?.success!==true)throw new Error('Unconfirmed');
+    ++policyRevision;
+    for(const [id,token] of submitted)if(clientEdits.get(id)===token)clientEdits.delete(id);
+    status.textContent=clientEdits.size?'Saved. Newer edits are unsaved.':'Client scan settings saved.';
     toast(d.message||'Client scan settings saved.','success');
-    await loadAntiCheat(false);
-  }catch(e){toast(e.message,'error');await loadAntiCheat(false);}
-  finally{if(btn){btn.disabled=currentSessionRole==='ReadOnly';btn.textContent=btn.dataset.originalText||'Save Client Scan Settings';delete btn.dataset.originalText;}}
+  }catch(e){
+    if(generation===authGeneration){
+      status.textContent=e.status===400?e.message:'Save unconfirmed. Check the server audit history before retrying.';
+      toast(status.textContent,'error');
+    }
+    return;
+  }finally{
+    clearTimeout(timer);
+    clientSaving=false;
+    btn.disabled=currentSessionRole==='ReadOnly';
+  }
+  await loadAntiCheat(false);
 }
 async function loadAntiCheatFullConfig(){
   if(!$('acFullConfigJson'))return;

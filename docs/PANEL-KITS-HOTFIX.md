@@ -1,6 +1,13 @@
-# Suite 1.2.57 • ms11-panel-kits5
+# Suite 1.2.57 • ms11-panel-kits6
 
 This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 1.1.14. The seven-mod bundle includes AntiCheat Client 1.1.30, ChatGuard 2.1.7, Discord Link 1.0.17, Player List 1.1.4 and MOTD 2.1.8. The first four companions received version updates only. MOTD retains its previous build version.
+
+## Revision 6
+
+- Live updates preserve edited client scan fields and refresh the remaining values. Logout and page navigation warn about pending changes.
+- Client scan timers require whole numbers within the displayed limits. The panel blocks duplicate submissions and keeps changes made during a save.
+- If a save is unconfirmed after 30 seconds, check the server audit history before retrying. Drafts stay in the current page until sign-out or reload.
+- Replace Suite and Optimizer together. The other five ZIPs are unchanged from revision 5.
 
 ## Revision 5
 
@@ -22,7 +29,7 @@ This update targets Vintage Story 1.22.7. It updates Suite 1.2.57 and Optimizer 
 2. Extract the outer archive. Replace the previous Suite ZIP on the server and on clients that run the Suite GUI. Remove the old 1.2.56 ZIP.
 3. If you run Optimizer 1.1.13, replace its ZIP on the server with the paired 1.1.14 ZIP. It remains optional. The repository build implements its own barrel checks and adaptive budget. Full parity with the separately built public 1.1.12 has not been established.
 4. If updating AntiCheat Client, coordinate the server and player upgrade to 1.1.30. Servers requiring an exact version may deny older clients. If approved-build locking is active, enroll the new trusted client hash before rollout. Retain your previous trusted build for rollback.
-5. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits5. Keep the previous pair for rollback.
+5. Restart, reload the browser page and confirm version 1.2.57 and build suffix ms11-panel-kits6. Keep the previous pair for rollback.
 
 ## Client build verification
 
