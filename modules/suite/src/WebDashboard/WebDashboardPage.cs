@@ -2692,11 +2692,14 @@ __NSS_RETENTION_HTML__
           <label><input type="checkbox" id="nosIdleFirepitFastPath"> Empty, cold official firepit fast path (opt-in)</label>
             <label><input type="checkbox" id="nosBlockSimulationBudget"> Spread native queued block ticks across frames (experimental)</label>
             <label>Block simulation soft budget <input type="number" id="nosBlockSimulationBudgetMs" min="1" max="20" step="1"> ms</label>
+            <label><input type="checkbox" id="nosBlockSimulationAdaptiveBudget"> Allow extra block work when recent ticks are fast</label>
+            <label>Adaptive ceiling <input type="number" id="nosBlockSimulationAdaptiveMaximumMs" min="1" max="20" step="1"> ms</label>
+            <div class="small">Requires the block budget above. Set the ceiling above the base budget to use up to half the previous tick’s spare time using the configured server tick interval.</div>
             <div class="small">Off by default. Delays queued block simulation without dropping work. One slow callback can exceed the budget. Queue pressure above 8,192 entries restores stock processing; inspect actual state and counters.</div>
             <label><input type="checkbox" id="nosBarrelMatchCountGuard"> Reject impossible barrel input counts (experimental)</label>
             <label><input type="checkbox" id="nosBarrelRecipeMemo"> Skip repeated recipe scans in unchanged storage barrels (experimental)</label>
             <label>Full barrel rescan every <input type="number" id="nosBarrelRecipeRescanEvery" min="2" max="100" step="1"> checks (3 s each)</label>
-            <div class="small">Off by default. A barrel whose contents matched no recipe skips the full recipe search until a stack is replaced or its type/count changes; a native rescan still runs every N checks. In-place attribute or mod-only state changes can take up to N × 3 s to start a recipe.</div>
+            <div class="small">Off by default. A barrel whose contents matched no recipe skips the full recipe search until a stack is replaced or its type/count changes; a native rescan still runs every N checks. Persistent and temporary attribute changes trigger a fresh scan. Oversized snapshots use native scans. External mod state can take up to N × 3 s to trigger a scan.</div>
             <label><input type="checkbox" id="nosBarrelIngredientPairing"> Reduce barrel ingredient matching allocations (opt-in)</label>
             <label><input type="checkbox" id="nosWildBushCallbackFlatten"> Remove redundant wild berry-bush callback wrapper (opt-in)</label>
             <label><input type="checkbox" id="nosChunkUnloadStagingReuse"> Reuse private chunk-unload staging buffers (opt-in)</label>
@@ -3883,7 +3886,7 @@ __NSS_RETENTION_HTML__
           <div class="compactNote" style="margin-top:8px"><b>Quarantine behavior:</b> interaction blocking now defaults <b>OFF</b>. The integrity scan still runs normally, but joining players can immediately break, place, use blocks, and interact with entities. Enable this only if you intentionally want players quarantined until startup verification releases them.</div>
         </div>
       </div>
-      <div class="toolbar" style="margin-top:10px"><button id="acClientSettingsSave" class="primary">Save Client Scan Settings</button><div class="spacer"></div><span class="small">Defaults are intentionally more tolerant than the earlier timing profile: 90s hello + 60s recovery, 180s heartbeat, 300s startup window, 900s hard limit.</span></div>
+      <div class="toolbar" style="margin-top:10px"><button id="acClientSettingsSave" class="primary">Save Client Scan Settings</button><span id="acClientDraft" role="status" class="small"></span><div class="spacer"></div><span class="small">Defaults are intentionally more tolerant than the earlier timing profile: 90s hello + 60s recovery, 180s heartbeat, 300s startup window, 900s hard limit.</span></div>
     </div>
     <div id="acMetrics" class="grid perfSection"></div>
     <div id="acCoverage" class="card perfSection"><div class="cardHeader"><h3>Coverage & Freshness</h3><div class="spacer"></div><span class="small">Live quality of the evidence feeding the Anti-Cheat decisions.</span></div><div id="acCoverageGrid" class="grid"></div></div>
@@ -4001,7 +4004,7 @@ __NSS_RETENTION_HTML__
       <div id="acClientModsSummary" class="grid" style="margin:10px 0"></div>
       <div class="card" style="margin:10px 0"><div class="cardHeader"><div><h3>ModDB Verification Health</h3><div class="small">External ModDB availability is tracked separately from player integrity. An unavailable lookup is never labeled as a modified client mod.</div></div><div class="spacer"></div><span id="acModDbHealthState" class="small">Not loaded.</span></div><div id="acModDbHealthGrid" class="grid"></div></div>
       <div class="card" style="margin:10px 0">
-        <div class="cardHeader"><div><h3>Approve Mod ZIP Fingerprint</h3><div class="small">Upload a private or intentionally patched Vintage Story mod ZIP to approve its exact normalized fingerprint. The Suite reads root <code>modinfo.json</code> and hashes the package; it does not install, load, extract, or execute the uploaded mod.</div></div><div class="spacer"></div><span id="acApprovalUploadState" class="small">Ready.</span></div>
+        <div class="cardHeader"><div><h3>Approve Mod ZIP Fingerprint</h3><p>Choose a trusted ZIP. The Suite calculates both hashes automatically. Package SHA-256 identifies the exact ZIP. Normalized Content SHA-256 identifies the files inside, excluding root modinfo.json. Approval also checks the mod ID and version.</p><div class="small">Upload a private or intentionally patched Vintage Story mod ZIP to approve its exact normalized fingerprint. The Suite reads root <code>modinfo.json</code> and hashes the package; it does not install, load, extract, or execute the uploaded mod.</div></div><div class="spacer"></div><span id="acApprovalUploadState" class="small">Ready.</span></div>
         <div class="row" style="align-items:end;gap:12px;flex-wrap:wrap">
           <div class="field grow" style="min-width:260px"><label for="acApprovalZip">Mod ZIP</label><input id="acApprovalZip" type="file" accept=".zip,application/zip"></div>
           <div class="field grow" style="min-width:220px"><label for="acApprovalLabel">Label <span class="small">(optional)</span></label><input id="acApprovalLabel" maxlength="160" placeholder="Private build / compatibility patch"></div>
@@ -4232,6 +4235,7 @@ __NSS_RETENTION_HTML__
         <button id="acBlacklistRefreshAll" class="primary">Update All Fingerprints from DB</button>
         <div class="spacer"></div><span id="acRequiredMods" class="small"></span>
       </div>
+      <div class="compactNote">Listing a mod detects it. To disconnect players, add Forbidden ID → Kick under Enforcement and save the rules. The gimap entry also covers gimapcore.</div>
       <div id="acSimilarityState" class="small" style="margin:8px 0 10px"></div>
       <div class="tableWrap dataScrollTall"><table><thead><tr><th>Forbidden Mod ID</th><th>Fingerprint Sources</th><th>Package SHA-256</th><th>Normalized Content SHA-256</th><th style="width:330px">Action</th></tr></thead><tbody id="acBlacklistRows"><tr><td colspan="5" class="muted">No blacklist loaded yet.</td></tr></tbody></table></div>
       <div id="acManualFingerprintEditor" class="card" style="display:none;margin-top:12px">
@@ -4262,6 +4266,7 @@ __NSS_RETENTION_HTML__
     <div class="card perfSection">
       <div class="cardHeader"><div><h3>Quick Enforcement Setup</h3><div class="small">Configure the common enforcement values here, then fine-tune the generated rules below only if needed.</div></div><div class="spacer"></div><button id="acSimpleApply" class="primary">Apply to Rule Editor</button></div>
       <div class="grid" style="margin-top:10px">
+        <div class="field"><label for="acSimpleForbiddenIdAction">Forbidden mod ID</label><select id="acSimpleForbiddenIdAction"><option value="Log">Log only</option><option value="Kick">Kick</option></select><div class="small">Log only records ID matches. Choose Kick to disconnect on an ID match. Fingerprint and risk rules are separate.</div></div>
         <div class="field"><label>Forbidden fingerprint</label><select id="acSimpleForbiddenAction"><option value="Log">Log only</option><option value="Kick" selected>Kick</option><option value="TempBan">Temporary ban</option></select></div>
         <div class="field"><label>Missing required client</label><select id="acSimpleMissingAction"><option value="Log">Log only</option><option value="Kick" selected>Kick</option></select></div>
         <div class="field"><label>Suspicious status</label><select id="acSimpleSuspiciousAction"><option value="Log">Log only</option><option value="Freeze" selected>Freeze for review</option><option value="Kick">Kick</option></select></div>
@@ -4278,7 +4283,7 @@ __NSS_RETENTION_HTML__
       <div class="compactNote">Rules can match a finding code, player status, or minimum risk score, then Log, Kick, Temporarily Ban, or Freeze. Kick and timed-ban actions send the expanded reason before disconnecting. When Require Client is enabled, CLIENT_MISSING enters a recovery window after the hello grace period and is disconnected only after that recovery delay; a CLIENT_MISSING Kick rule can override the default player-facing message. Disruptive actions fire once per connection for the same matching evidence.</div>
       <div class="policyPresetBar">
         <span class="small" style="align-self:center"><b>Quick policy presets:</b></span>
-        <button data-ac-preset="forbidden-log">Forbidden mod → Log</button>
+        <button data-ac-preset="forbidden-log">Forbidden ID → Log</button><button data-ac-preset="forbidden-kick">Forbidden ID → Kick</button><button data-ac-preset="fingerprint-log">Forbidden fingerprint → Log</button>
         <button data-ac-preset="missing-kick">Missing client → Kick</button>
         <button data-ac-preset="suspicious-freeze">Suspicious → Freeze 10m</button><button data-ac-preset="highrisk-kick">Risk ≥ 80 → Kick</button>
       </div>
@@ -4297,7 +4302,7 @@ __NSS_RETENTION_HTML__
   <div class="tabPanel" data-ac-panel="integrity">
     <div class="card perfSection">
       <div class="cardHeader"><h3>Client Build Integrity</h3><div class="spacer"></div><span id="acIntegrityState" class="small">Loading policy…</span></div>
-      <details class="helpDisclosure" open><summary>Approved-build lock</summary><div>Protocol v9 startup attestation cross-checks the client mod inventory against loaded assemblies and the Client Integrity build fingerprint, adds structural fingerprints, canonical server-mod comparison, Harmony patch census, runtime surface monitoring, protected asset validation, scanner telemetry, and heartbeat-triggered rescans when monitored runtime state changes. Add the SHA-256 from a client build you trust, then enable approved-build enforcement. This blocks ordinary recompiles/renames, but it does not make a fully hostile user-space client impossible to forge.</div></details>
+      <details class="helpDisclosure" open><summary>Approved-build lock</summary><p>Only use this for the Anti-Cheat Client itself. For other mods, open Client Mods → Approve Mod ZIP Fingerprint.</p><div>Protocol v9 startup attestation cross-checks the client mod inventory against loaded assemblies and the Client Integrity build fingerprint, adds structural fingerprints, canonical server-mod comparison, Harmony patch census, runtime surface monitoring, protected asset validation, scanner telemetry, and heartbeat-triggered rescans when monitored runtime state changes. Add the SHA-256 from a client build you trust, then enable approved-build enforcement. This blocks ordinary recompiles/renames, but it does not make a fully hostile user-space client impossible to forge.</div></details>
       <div class="toolbar" style="margin-top:10px">
         <input id="acIntegrityHashInput" maxlength="64" placeholder="approved client DLL/package SHA-256" style="min-width:430px">
         <button id="acIntegrityHashAdd">Add Approved Hash</button>
@@ -6532,13 +6537,21 @@ function enhanceTableByBodyId(bodyId){
   }
 }
 
+function fingerprintCopy(value,label){
+  if(!/^[0-9a-f]{64}$/i.test(value||''))return '';
+  return `<button type="button" data-copy-sha="${value}" title="Copy ${esc(label)} SHA-256">Copy ${esc(label)}</button>`;
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest?.('button[data-copy-sha]');
+  if(button)copyText(button.dataset.copySha,'Full SHA-256 copied.');
+});
 async function copyText(text,success='Copied.'){
   try{
     await navigator.clipboard.writeText(text);
     toast(success,'success');
   }catch{
     const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();
-    try{document.execCommand('copy');toast(success,'success')}catch{toast('Browser blocked clipboard access.','error')}
+    try{if(!document.execCommand('copy'))throw new Error();toast(success,'success')}catch{window.prompt('Copy this text:',text)}
     ta.remove();
   }
 }
@@ -6644,8 +6657,10 @@ function markConnection(ok) {
 async function verifyDashboardConnection(){
   if(connectionProbeInFlight)return;
   connectionProbeInFlight=true;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),10000);
   try{
-    const r=await fetch('/api/session',{headers:{'Accept':'application/json'},cache:'no-store'});
+    const r=await fetch('/api/session',{signal:controller.signal,headers:{'Accept':'application/json'},cache:'no-store'});
     if(r.ok||r.status===401){
       consecutiveProbeFailures=0;
       markConnection(true);
@@ -6655,6 +6670,7 @@ async function verifyDashboardConnection(){
   }catch{
     consecutiveProbeFailures++;
   }finally{
+    clearTimeout(timer);
     connectionProbeInFlight=false;
   }
   if(consecutiveProbeFailures>=2)markConnection(false);
@@ -6672,7 +6688,9 @@ function releaseDashboardGetSlot(){
   if(next){activeDashboardGets++;next();}
 }
 
+let authGeneration=0;
 async function apiCore(path, options={}) {
+  const generation=authGeneration;
   options=Object.assign({},options);
   options.headers = Object.assign({'Accept':'application/json'}, options.headers || {});
   if (options.method && options.method !== 'GET') {
@@ -6699,7 +6717,8 @@ async function apiCore(path, options={}) {
     markConnection(true);
     let data={};
     try{data=await r.json();}catch(e){if(options.signal?.aborted)throw e;if(r.ok&&r.status!==204&&String(options.method||'GET').toUpperCase()==='GET')throw new Error('Invalid JSON response; refresh to retry.');}
-    if(r.status===401){showLogin();throw new Error('Authentication required');}
+    if(generation!==authGeneration)throw new DOMException('Session changed','AbortError');
+    if(r.status===401){if(path!=='/api/login'&&generation===authGeneration)showLogin();throw new Error(data.error||data.message||'Authentication required');}
     if(!r.ok){const error=new Error(data.error||data.message||`HTTP ${r.status}`);error.status=r.status;throw error;}
     recordPerformanceResponse(path,null);
     return data;
@@ -6726,13 +6745,18 @@ function api(path, options={}) {
 
   // Coalesce identical GETs already in flight so two UI components asking for the
   // same snapshot do not consume two server workers.
-  const key=path;
+  const generation=authGeneration;
+  // A refresh after a confirmed write must never reuse a pre-save snapshot.
+  const key=generation+path+(path==='/api/anticheat'?'#'+policyRevision:'');
   const existing=inFlightDashboardGets.get(key);
   if(existing)return existing;
 
   const request=(async()=>{
     await acquireDashboardGetSlot();
-    try{return await apiCore(path,options);}
+    try{
+      if(generation!==authGeneration)throw new DOMException('Session changed','AbortError');
+      return await apiCore(path,options);
+    }
     finally{releaseDashboardGetSlot();}
   })();
   inFlightDashboardGets.set(key,request);
@@ -6744,6 +6768,11 @@ function api(path, options={}) {
 }
 
 function showLogin() {
+  ++authGeneration;
+  clientEdits.clear();
+  $('acClientDraft').textContent='';
+  policyDraft=false;
+  $('acConsequenceApplyCurrent').checked=false;
   document.body.classList.add('loginMode');
   document.body.classList.remove('loginAuthenticated');
   const loginView=$('loginView');
@@ -6908,10 +6937,17 @@ function showApp(session) {
 }
 
 async function checkSession() {
+  const generation=authGeneration;
   try{
-    const s=await api('/api/session');
+    const s=await api('/api/session',{cache:'no-store'});
+    if(generation!==authGeneration)return;
+    if(typeof s?.authenticated!=='boolean')throw new Error('Invalid session response');
     if(s.authenticated)showApp(s);else showLogin();
-  }catch{showLogin();}
+  }catch{
+    if(generation!==authGeneration)return;
+    if($('app').style.display==='block')markConnection(false);
+    else showLogin();
+  }
 }
 
 $('loginPassToggle')?.addEventListener('click',()=>{
@@ -6926,12 +6962,14 @@ $('loginForm').addEventListener('submit',async e=>{
   const error=$('loginError');
   error.textContent=""; error.classList.remove('loginErrorActive');
   setLoginBusy(true);
+  ++authGeneration;
   try{
-    const data=await api('/api/login',{
+    await api('/api/login',{
       method:'POST',
       body:JSON.stringify({username:$('loginUser').value,password:$('loginPass').value})
     });
-    csrfToken=data.csrfToken||"";
+    const data=await apiCore('/api/session',{cache:'no-store'});
+    if(!data.authenticated)throw new Error('Login succeeded but the session cookie was not returned. Check browser cookies, HTTPS and reverse proxy settings.');
     $('loginPass').value=""; $('loginPass').type='password';
     await playLoginSuccess();
     showApp(data);
@@ -6940,8 +6978,20 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 
 $('logoutBtn').onclick=async()=>{
-  try{await api('/api/logout',{method:'POST',body:'{}'});}catch{}
-  showLogin();
+  if((policyDraft||clientEdits.size)&&!confirm('Log out and discard unsaved anti-cheat edits?'))return;
+  const generation=++authGeneration;
+  $('logoutBtn').disabled=true;
+  try{
+    const result=await api('/api/logout',{method:'POST',body:'{}'});
+    if(result?.success!==true)throw new Error();
+    showLogin();
+  }catch{
+    if(generation===authGeneration){
+      showLogin();
+      $('loginError').textContent='Logout could not be confirmed. Your session may still be active. Clear site cookies before leaving a shared device.';
+      $('loginError').classList.add('loginErrorActive');
+    }
+  }finally{$('logoutBtn').disabled=false;}
 };
 
 const backToTop=$('backToTop');
@@ -9592,10 +9642,12 @@ async function loadPerformanceEnvironment(showLoading=true,preloaded=null){
 }
 
 async function downloadPerformanceBundle(){
+  const generation=authGeneration;
   const btn=$('perfDownloadBundle');
   btn.disabled=true;
   try{
     const r=await fetch('/api/performance/bundle',{headers:{'Accept':'application/zip'}});
+    if(generation!==authGeneration)return;
     if(r.status===401){showLogin();throw new Error('Authentication required');}
     if(!r.ok){
       let message=`HTTP ${r.status}`;
@@ -9603,6 +9655,7 @@ async function downloadPerformanceBundle(){
       throw new Error(message);
     }
     const blob=await r.blob();
+    if(generation!==authGeneration)return;
     const disposition=r.headers.get('Content-Disposition')||'';
     const match=/filename="([^"]+)"/.exec(disposition);
     const name=match?match[1]:`newfies-diagnostics-${new Date().toISOString().replace(/[:.]/g,'-')}.zip`;
@@ -9611,7 +9664,7 @@ async function downloadPerformanceBundle(){
     setTimeout(()=>URL.revokeObjectURL(url),1200);
     toast('Diagnostic Bundle v2 downloaded.','success');
   }catch(e){
-    toast(e.message,'error');
+    if(generation===authGeneration)toast(e.message,'error');
   }finally{
     btn.disabled=false;
   }
@@ -10320,7 +10373,7 @@ $('bmExport').onclick=()=>{if(!bmOwner()||!bmState)return;const url=URL.createOb
 setInterval(()=>{if(currentSection==='blockMigration'&&!bmBusy&&(bmState?.loadedMigration?.active||['backing-up','activating'].includes(bmValue(bmState?.loadedMigration,'State'))||bmValue(bmState?.scan,'State')==='running'||bmValue(bmState?.mappingAdvice,'State')==='running'||bmValue(bmValue(bmState?.preview,'InventoryReport'),'State')==='running'||['queued','running'].includes(bmValue(bmValue(bmValue(bmState?.loadedMigration,'Plan'),'InventoryReport'),'State'))))loadBlockMigration();},4000);
 
 let nosDirty=false,nosBusy=false,nosSnapshot=null;
-const nosFields={droppedItemClumping:'DroppedItemClumping',craftingCandidateDedup:'CraftingCandidateDedup',blockSimulationBudget:'BlockSimulationBudget',blockSimulationBudgetMs:'BlockSimulationBudgetMs',barrelMatchCountGuard:'BarrelMatchCountGuard',barrelRecipeMemo:'BarrelRecipeMemo',barrelRecipeRescanEvery:'BarrelRecipeRescanEvery',blockUpdateDiagnostics:'BlockUpdateDiagnostics',blockUpdateDiagnosticsMs:'BlockUpdateDiagnosticsMs',idleFirepitFastPath:'IdleFirepitFastPath',barrelIngredientPairing:'BarrelIngredientPairing',wildBushCallbackFlatten:'WildBushCallbackFlatten',chunkUnloadStagingReuse:'ChunkUnloadStagingReuse',nativeBuildLogGuard:'NativeBuildLogGuard',collisionGenerationReuse:'CollisionGenerationReuse',cachedCollisionGenerationReuse:'CachedCollisionGenerationReuse',animationCollisionFlagScan:'AnimationCollisionFlagScan',collisionTraversalReuse:'CollisionTraversalReuse',containerTransitionScan:'ContainerTransitionScan',containerTickTraversal:'ContainerTickTraversal',nearbyEntityListReuse:'NearbyEntityListReuse',cuboidEntityListReuse:'CuboidEntityListReuse',shapelessStackMerge:'ShapelessStackMerge',shapelessWildcardMatch:'ShapelessWildcardMatch',delayedCallbackSnapshotReuse:'DelayedCallbackSnapshotReuse',spawnOpportunityListReuse:'SpawnOpportunityListReuse',spawnColumnArrayReuse:'SpawnColumnArrayReuse',blockUpdateListReuse:'BlockUpdateListReuse',chunkLoadRequestListReuse:'ChunkLoadRequestListReuse',chunkUnloadListReuse:'ChunkUnloadListReuse',broadcastFilterReuse:'BroadcastFilterReuse',entityLifecycleListReuse:'EntityLifecycleListReuse',aiDistanceThrottle:'AiDistanceThrottle',distantWanderThrottle:'DistantWanderThrottle',repulsionDistanceThrottle:'RepulsionDistanceThrottle',attributeNoOpSkip:'AttributeNoOpSkip',waypointNodePooling:'WaypointNodePooling',entityProtectionRadius:'EntityProtectionRadius',aiDistanceIntervalMs:'AiDistanceIntervalMs',distantWanderIntervalMs:'DistantWanderIntervalMs',repulsionDistanceIntervalMs:'RepulsionDistanceIntervalMs',entityPolicyInclude:'EntityIncludePatterns',entityPolicyExclude:'EntityExcludePatterns',despawnPacketProjection:'DespawnPacketProjection',physicsPacketListReuse:'PhysicsPacketListReuse',pathQueueLimitFix:'PathQueueLimitFix',pathMainThreadBudget:'PathMainThreadBudget',pathMainThreadBudgetMs:'PathMainThreadBudgetMs',pathMainThreadMaxSearches:'PathMainThreadMaxSearches',pathMainThreadGraceMs:'PathMainThreadGraceMs',nearestEntitySearch:'NearestEntitySearch',interactableEntitySearch:'InteractableEntitySearch',aiTaskStartDispatch:'AiTaskStartDispatch',worldgenRequestReuse:'WorldgenRequestReuse',saveSnapshotRelease:'SaveSnapshotRelease',aiFilterDispatch:'AiFilterDispatch',temperatureAnimationChecks:'TemperatureAnimationChecks',despawnCleanupTimings:'DespawnCleanupTimings',listenerRegistrationIndex:'ListenerRegistrationIndex',entityLoadedDispatchReuse:'EntityLoadedDispatchReuse',entityDespawnDispatchReuse:'EntityDespawnDispatchReuse',emotionSearchReuse:'EmotionSearchReuse',repulseDelegateReuse:'RepulseDelegateReuse',enabled:'Enabled',safeMode:'SafeMode',onlinePlayerSnapshots:'OnlinePlayerSnapshots',bulkStreamReads:'BulkStreamReads',assetCompressionCache:'AssetCompressionCache',nearbyPlayerQueries:'NearbyPlayerQueries',minimumNearbyClients:'MinimumNearbyClients',assetCacheMaxMiB:'AssetCacheMaxMiB'};
+const nosFields={droppedItemClumping:'DroppedItemClumping',craftingCandidateDedup:'CraftingCandidateDedup',blockSimulationBudget:'BlockSimulationBudget',blockSimulationBudgetMs:'BlockSimulationBudgetMs',blockSimulationAdaptiveBudget:'BlockSimulationAdaptiveBudget',blockSimulationAdaptiveMaximumMs:'BlockSimulationAdaptiveMaximumMs',barrelMatchCountGuard:'BarrelMatchCountGuard',barrelRecipeMemo:'BarrelRecipeMemo',barrelRecipeRescanEvery:'BarrelRecipeRescanEvery',blockUpdateDiagnostics:'BlockUpdateDiagnostics',blockUpdateDiagnosticsMs:'BlockUpdateDiagnosticsMs',idleFirepitFastPath:'IdleFirepitFastPath',barrelIngredientPairing:'BarrelIngredientPairing',wildBushCallbackFlatten:'WildBushCallbackFlatten',chunkUnloadStagingReuse:'ChunkUnloadStagingReuse',nativeBuildLogGuard:'NativeBuildLogGuard',collisionGenerationReuse:'CollisionGenerationReuse',cachedCollisionGenerationReuse:'CachedCollisionGenerationReuse',animationCollisionFlagScan:'AnimationCollisionFlagScan',collisionTraversalReuse:'CollisionTraversalReuse',containerTransitionScan:'ContainerTransitionScan',containerTickTraversal:'ContainerTickTraversal',nearbyEntityListReuse:'NearbyEntityListReuse',cuboidEntityListReuse:'CuboidEntityListReuse',shapelessStackMerge:'ShapelessStackMerge',shapelessWildcardMatch:'ShapelessWildcardMatch',delayedCallbackSnapshotReuse:'DelayedCallbackSnapshotReuse',spawnOpportunityListReuse:'SpawnOpportunityListReuse',spawnColumnArrayReuse:'SpawnColumnArrayReuse',blockUpdateListReuse:'BlockUpdateListReuse',chunkLoadRequestListReuse:'ChunkLoadRequestListReuse',chunkUnloadListReuse:'ChunkUnloadListReuse',broadcastFilterReuse:'BroadcastFilterReuse',entityLifecycleListReuse:'EntityLifecycleListReuse',aiDistanceThrottle:'AiDistanceThrottle',distantWanderThrottle:'DistantWanderThrottle',repulsionDistanceThrottle:'RepulsionDistanceThrottle',attributeNoOpSkip:'AttributeNoOpSkip',waypointNodePooling:'WaypointNodePooling',entityProtectionRadius:'EntityProtectionRadius',aiDistanceIntervalMs:'AiDistanceIntervalMs',distantWanderIntervalMs:'DistantWanderIntervalMs',repulsionDistanceIntervalMs:'RepulsionDistanceIntervalMs',entityPolicyInclude:'EntityIncludePatterns',entityPolicyExclude:'EntityExcludePatterns',despawnPacketProjection:'DespawnPacketProjection',physicsPacketListReuse:'PhysicsPacketListReuse',pathQueueLimitFix:'PathQueueLimitFix',pathMainThreadBudget:'PathMainThreadBudget',pathMainThreadBudgetMs:'PathMainThreadBudgetMs',pathMainThreadMaxSearches:'PathMainThreadMaxSearches',pathMainThreadGraceMs:'PathMainThreadGraceMs',nearestEntitySearch:'NearestEntitySearch',interactableEntitySearch:'InteractableEntitySearch',aiTaskStartDispatch:'AiTaskStartDispatch',worldgenRequestReuse:'WorldgenRequestReuse',saveSnapshotRelease:'SaveSnapshotRelease',aiFilterDispatch:'AiFilterDispatch',temperatureAnimationChecks:'TemperatureAnimationChecks',despawnCleanupTimings:'DespawnCleanupTimings',listenerRegistrationIndex:'ListenerRegistrationIndex',entityLoadedDispatchReuse:'EntityLoadedDispatchReuse',entityDespawnDispatchReuse:'EntityDespawnDispatchReuse',emotionSearchReuse:'EmotionSearchReuse',repulseDelegateReuse:'RepulseDelegateReuse',enabled:'Enabled',safeMode:'SafeMode',onlinePlayerSnapshots:'OnlinePlayerSnapshots',bulkStreamReads:'BulkStreamReads',assetCompressionCache:'AssetCompressionCache',nearbyPlayerQueries:'NearbyPlayerQueries',minimumNearbyClients:'MinimumNearbyClients',assetCacheMaxMiB:'AssetCacheMaxMiB'};
 function renderNos(result){
   const state=result.optimizer||{},available=!!result.available&&!!state.settings;
   nosSnapshot=state;
@@ -13464,6 +13517,21 @@ let antiCheatSnapshot={};
 let antiCheatForbiddenMods=new Set();
 let antiCheatRequiredMods=new Set();
 let antiCheatConsequenceRules=[];
+let policyDraft=false,policySaving=false,policyRevision=0;
+window.addEventListener('beforeunload',event=>{
+  if(!policyDraft&&!clientEdits.size)return;
+  event.preventDefault();
+  event.returnValue=true;
+});
+function markPolicyDraft(){
+  policyDraft=true;
+  $('acConsequenceState').textContent='Unsaved edits — review and Save Rules';
+}
+function idPolicyLabel(rules,id){
+  const actions=rules.filter(r=>r.enabled!==false&&r.triggerType==='FindingCode'&&
+    String(r.triggerValue).toUpperCase()==='FORBIDDEN_MOD'&&(!r.subject||r.subject.toLowerCase()===id.toLowerCase()||(id==='gimapcore'&&r.subject.toLowerCase()==='gimap'))).map(r=>r.action);
+  return actions.length?[...new Set(actions)].join(' + '):'Detection only';
+}
 let antiCheatPacketGuard={};
 let antiCheatOreShield={};
 let antiCheatHistorySummary={};
@@ -13835,7 +13903,7 @@ function renderAntiCheatClientMods(){
   if($('acClientModsState'))$('acClientModsState').textContent=`${all.length} player-mod rows · ${unique.size} unique ModID/version releases · ModDB ${antiCheatClientModDbVerificationEnabled?'verification ON':'verification OFF'} · strict ${antiCheatStrictClientModDbEnforcementEnabled?'KICK ON':(antiCheatModDbAutomaticConsequencesEnabled?'off · automatic consequences enabled':'off · advisory only')}`;
   const customApprovals=Array.isArray(antiCheatSnapshot?.approvedClientModFingerprints)?antiCheatSnapshot.approvedClientModFingerprints:[];
   if($('acApprovedCustomState'))$('acApprovedCustomState').textContent=`${customApprovals.length} exact custom fingerprint${customApprovals.length===1?'':'s'} approved`;
-  if($('acApprovedCustomRows'))$('acApprovedCustomRows').innerHTML=customApprovals.length?customApprovals.map(x=>`<tr><td><b>${esc(x.modId||'')}</b><div class="small">${esc(x.version||'—')}</div></td><td><b>${esc(x.label||'Custom approval')}</b><div class="small">${esc(x.notes||'No notes')}</div></td><td><code title="${esc(x.contentSha256||'')}">${esc(shortHash(x.contentSha256||''))}</code><div class="small">package ${esc(shortHash(x.packageSha256||''))}</div></td><td>${esc(x.approvedBy||'admin')}<div class="small">${x.updatedUtc?esc(acDate(x.updatedUtc)):'—'}</div></td><td>${currentSessionRole==='ReadOnly'?'<span class="muted">Read only</span>':`<button class="danger" data-ac-custom-remove="${esc(x.id||'')}">Remove</button>`}</td></tr>`).join(''):'<tr><td colspan="5" class="muted">No custom fingerprints approved.</td></tr>';
+  if($('acApprovedCustomRows'))$('acApprovedCustomRows').innerHTML=customApprovals.length?customApprovals.map(x=>`<tr><td><b>${esc(x.modId||'')}</b><div class="small">${esc(x.version||'—')}</div></td><td><b>${esc(x.label||'Custom approval')}</b><div class="small">${esc(x.notes||'No notes')}</div></td><td><code title="${esc(x.contentSha256||'')}">${esc(shortHash(x.contentSha256||''))}</code><div class="small">package ${esc(shortHash(x.packageSha256||''))}</div>${fingerprintCopy(x.packageSha256,'package')} ${fingerprintCopy(x.contentSha256,'content')}</td><td>${esc(x.approvedBy||'admin')}<div class="small">${x.updatedUtc?esc(acDate(x.updatedUtc)):'—'}</div></td><td>${currentSessionRole==='ReadOnly'?'<span class="muted">Read only</span>':`<button class="danger" data-ac-custom-remove="${esc(x.id||'')}">Remove</button>`}</td></tr>`).join(''):'<tr><td colspan="5" class="muted">No custom fingerprints approved.</td></tr>';
   document.querySelectorAll('[data-ac-custom-remove]').forEach(b=>b.onclick=()=>removeAntiCheatCustomFingerprint(b.dataset.acCustomRemove));
   if($('acClientModClusterState'))$('acClientModClusterState').textContent=`${clusters.size} fingerprint group${clusters.size===1?'':'s'} · ${multiVariantReleases} release${multiVariantReleases===1?'':'s'} with multiple client fingerprints`;
   if($('acClientModClusterBoard')){
@@ -13968,7 +14036,9 @@ async function resolveAllAntiCheatModDbFingerprints(){
 async function loadAntiCheat(showLoading=true){
   if(showLoading)$('acState').textContent='Loading…';
   try{
+    const revision=policyRevision;
     const d=await api('/api/anticheat');
+    if(revision!==policyRevision)return;
     const serverCompanionInstalled=!!d.serverCompanionInstalled;
     const serverCompanionVersionMatches=!!d.serverCompanionVersionMatches;
     const serverCompanionVersion=String(d.serverCompanionVersion||'');
@@ -13983,29 +14053,34 @@ async function loadAntiCheat(showLoading=true){
     if($('acModuleEnabled'))$('acModuleEnabled').disabled=currentSessionRole==='ReadOnly';
     if($('acModuleSave'))$('acModuleSave').disabled=currentSessionRole==='ReadOnly';
     if($('acModuleState'))$('acModuleState').innerHTML=d.enabled?(d.available?'<span class="good"><b>ENABLED</b></span>':'<span class="bad"><b>ENABLED / UNAVAILABLE</b></span>'):'<span class="muted"><b>DISABLED</b></span>';
-    if($('acRequireClient'))$('acRequireClient').checked=!!d.requireClient;
-    if($('acStartupGateEnabled'))$('acStartupGateEnabled').checked=!!d.startupIntegrityGateEnabled;
-    if($('acStartupGateBlockInteractions'))$('acStartupGateBlockInteractions').checked=!!d.startupIntegrityGateBlockWorldInteractions;
-    if($('acStartupGateRequireClean'))$('acStartupGateRequireClean').checked=!!d.startupIntegrityGateRequireClean;
-    if($('acStartupGateDisconnectFailure'))$('acStartupGateDisconnectFailure').checked=!!d.startupIntegrityGateDisconnectOnFailure;
-    if($('acStartupGateNoticeCooldown')&&!$('acStartupGateNoticeCooldown').matches(':focus'))$('acStartupGateNoticeCooldown').value=String(Number(d.startupIntegrityGateNoticeCooldownSeconds||4));
-    if($('acClientModDbVerification'))$('acClientModDbVerification').checked=!!d.clientModDbVerificationEnabled;
-    if($('acStrictClientModDbEnforcement'))$('acStrictClientModDbEnforcement').checked=!!d.strictClientModDbEnforcementEnabled;
-    if($('acRequireHardenedCapabilities'))$('acRequireHardenedCapabilities').checked=!!d.requireHardenedClientCapabilities;
-    if($('acRequireCurrentClientRelease'))$('acRequireCurrentClientRelease').checked=!!d.requireCurrentClientRelease;
-    if($('acClientHelloGrace')&&!$('acClientHelloGrace').matches(':focus'))$('acClientHelloGrace').value=String(Number(d.clientHelloGraceSeconds||90));
-    if($('acClientHelloDisconnectDelay')&&!$('acClientHelloDisconnectDelay').matches(':focus'))$('acClientHelloDisconnectDelay').value=String(Number(d.clientHelloDisconnectDelaySeconds||60));
-    if($('acHeartbeatTimeout')&&!$('acHeartbeatTimeout').matches(':focus'))$('acHeartbeatTimeout').value=String(Number(d.heartbeatTimeoutSeconds||180));
-    if($('acRoutineChallengeTimeout')&&!$('acRoutineChallengeTimeout').matches(':focus'))$('acRoutineChallengeTimeout').value=String(Number(d.challengeTimeoutSeconds||30));
-    if($('acStartupChallengeTimeout')&&!$('acStartupChallengeTimeout').matches(':focus'))$('acStartupChallengeTimeout').value=String(Number(d.startupChallengeTimeoutSeconds||300));
-    if($('acStartupHeartbeatExtension')&&!$('acStartupHeartbeatExtension').matches(':focus'))$('acStartupHeartbeatExtension').value=String(Number(d.startupChallengeHeartbeatExtensionSeconds||120));
-    if($('acStartupHardLimit')&&!$('acStartupHardLimit').matches(':focus'))$('acStartupHardLimit').value=String(Number(d.startupChallengeHardLimitSeconds||900));
-    if($('acRescanMinutes')&&!$('acRescanMinutes').matches(':focus'))$('acRescanMinutes').value=String(Number(d.rescanMinutes||15));
-    if($('acRuntimeRescanOnChange'))$('acRuntimeRescanOnChange').checked=!!d.runtimeRescanOnChange;
-    if($('acRuntimeChangeCooldown')&&!$('acRuntimeChangeCooldown').matches(':focus'))$('acRuntimeChangeCooldown').value=String(Number(d.runtimeChangeRescanCooldownSeconds||30));
+    if(currentSessionRole==='ReadOnly'){
+      clientEdits.clear();
+      $('acClientDraft').textContent='';
+    }
+    if(!clientEdits.has('acRequireClient'))$('acRequireClient').checked=!!d.requireClient;
+    if(!clientEdits.has('acStartupGateEnabled'))$('acStartupGateEnabled').checked=!!d.startupIntegrityGateEnabled;
+    if(!clientEdits.has('acStartupGateBlockInteractions'))$('acStartupGateBlockInteractions').checked=!!d.startupIntegrityGateBlockWorldInteractions;
+    if(!clientEdits.has('acStartupGateRequireClean'))$('acStartupGateRequireClean').checked=!!d.startupIntegrityGateRequireClean;
+    if(!clientEdits.has('acStartupGateDisconnectFailure'))$('acStartupGateDisconnectFailure').checked=!!d.startupIntegrityGateDisconnectOnFailure;
+    if(!clientEdits.has('acStartupGateNoticeCooldown')&&!$('acStartupGateNoticeCooldown').matches(':focus'))$('acStartupGateNoticeCooldown').value=String(Number(d.startupIntegrityGateNoticeCooldownSeconds||4));
+    if(!clientEdits.has('acClientModDbVerification'))$('acClientModDbVerification').checked=!!d.clientModDbVerificationEnabled;
+    if(!clientEdits.has('acStrictClientModDbEnforcement'))$('acStrictClientModDbEnforcement').checked=!!d.strictClientModDbEnforcementEnabled;
+    if(!clientEdits.has('acRequireHardenedCapabilities'))$('acRequireHardenedCapabilities').checked=!!d.requireHardenedClientCapabilities;
+    if(!clientEdits.has('acRequireCurrentClientRelease'))$('acRequireCurrentClientRelease').checked=!!d.requireCurrentClientRelease;
+    if(!clientEdits.has('acClientHelloGrace')&&!$('acClientHelloGrace').matches(':focus'))$('acClientHelloGrace').value=String(Number(d.clientHelloGraceSeconds||90));
+    if(!clientEdits.has('acClientHelloDisconnectDelay')&&!$('acClientHelloDisconnectDelay').matches(':focus'))$('acClientHelloDisconnectDelay').value=String(Number(d.clientHelloDisconnectDelaySeconds||60));
+    if(!clientEdits.has('acHeartbeatTimeout')&&!$('acHeartbeatTimeout').matches(':focus'))$('acHeartbeatTimeout').value=String(Number(d.heartbeatTimeoutSeconds||180));
+    if(!clientEdits.has('acRoutineChallengeTimeout')&&!$('acRoutineChallengeTimeout').matches(':focus'))$('acRoutineChallengeTimeout').value=String(Number(d.challengeTimeoutSeconds||30));
+    if(!clientEdits.has('acStartupChallengeTimeout')&&!$('acStartupChallengeTimeout').matches(':focus'))$('acStartupChallengeTimeout').value=String(Number(d.startupChallengeTimeoutSeconds||300));
+    if(!clientEdits.has('acStartupHeartbeatExtension')&&!$('acStartupHeartbeatExtension').matches(':focus'))$('acStartupHeartbeatExtension').value=String(Number(d.startupChallengeHeartbeatExtensionSeconds||120));
+    if(!clientEdits.has('acStartupHardLimit')&&!$('acStartupHardLimit').matches(':focus'))$('acStartupHardLimit').value=String(Number(d.startupChallengeHardLimitSeconds||900));
+    if(!clientEdits.has('acRescanMinutes')&&!$('acRescanMinutes').matches(':focus'))$('acRescanMinutes').value=String(Number(d.rescanMinutes||15));
+    if(!clientEdits.has('acRuntimeRescanOnChange'))$('acRuntimeRescanOnChange').checked=!!d.runtimeRescanOnChange;
+    if(!clientEdits.has('acRuntimeChangeCooldown')&&!$('acRuntimeChangeCooldown').matches(':focus'))$('acRuntimeChangeCooldown').value=String(Number(d.runtimeChangeRescanCooldownSeconds||30));
     if($('acClientSettingsState'))$('acClientSettingsState').innerHTML=`Startup gate <b>${d.startupIntegrityGateEnabled?'ON':'OFF'}</b> · interaction quarantine <b>${d.startupIntegrityGateBlockWorldInteractions?'ON':'OFF'}</b> · ModDB <b>${d.clientModDbVerificationEnabled?'ON':'OFF'}</b> · strict DB <b>${d.strictClientModDbEnforcementEnabled?'KICK':'OFF'}</b> · server client v${esc(expectedClientVersion||'unknown')} <b>${d.requireCurrentClientRelease?'MATCH REQUIRED':'advisory'}</b> · hardened <b>${d.requireHardenedClientCapabilities?'REQUIRED':'compatible'}</b> · startup ${Number(d.startupChallengeTimeoutSeconds||0)}s → hard ${Number(d.startupChallengeHardLimitSeconds||0)}s · hello ${Number(d.clientHelloGraceSeconds||0)}s + ${Number(d.clientHelloDisconnectDelaySeconds||0)}s`;
     if($('acServerVersionRequirementNote'))$('acServerVersionRequirementNote').innerHTML=`<b>Dynamic version match:</b> server companion detected as <b>v${esc(expectedClientVersion||'unknown')}</b>. When enabled, clients must report that same semantic version. Upgrading the server companion automatically changes this requirement; protocol and hardened-capability checks remain separate.`;
-    ['acRequireClient','acClientModDbVerification','acStrictClientModDbEnforcement','acRequireCurrentClientRelease','acRequireHardenedCapabilities','acStartupGateEnabled','acStartupGateBlockInteractions','acStartupGateRequireClean','acStartupGateDisconnectFailure','acStartupGateNoticeCooldown','acClientHelloGrace','acClientHelloDisconnectDelay','acHeartbeatTimeout','acRoutineChallengeTimeout','acStartupChallengeTimeout','acStartupHeartbeatExtension','acStartupHardLimit','acRescanMinutes','acRuntimeRescanOnChange','acRuntimeChangeCooldown','acClientSettingsSave'].forEach(id=>{if($(id))$(id).disabled=currentSessionRole==='ReadOnly';});
+    clientFields.forEach(id=>$(id).disabled=currentSessionRole==='ReadOnly');
+    $('acClientSettingsSave').disabled=clientSaving||currentSessionRole==='ReadOnly';
     const forbidden=(d.forbiddenModIds||[]).map(x=>String(x||'').toLowerCase()).filter(Boolean);
     const required=(d.requiredClientModIds||[]).map(x=>String(x||'').toLowerCase()).filter(Boolean);
     const approved=(d.approvedClientBuildHashes||[]).map(x=>String(x||'').toLowerCase()).filter(Boolean);
@@ -14013,11 +14088,15 @@ async function loadAntiCheat(showLoading=true){
     antiCheatForbiddenFingerprints=new Map((d.forbiddenFingerprints||[]).map(x=>[String(x.modId||'').toLowerCase(),x]));
     antiCheatForbiddenMods=new Set(forbidden);
     antiCheatRequiredMods=new Set(required);
-    antiCheatConsequenceRules=Array.isArray(d.consequenceRules)?d.consequenceRules:[];
+    const savedRules=Array.isArray(d.consequenceRules)?d.consequenceRules:[];
+    if(!policyDraft || currentSessionRole==='ReadOnly'){
+      antiCheatConsequenceRules=savedRules;
+      policyDraft=false;
+      renderAntiCheatConsequences();
+    }
     antiCheatPacketGuard=d.packetGuard||{};
     antiCheatOreShield=d.oreShield||{};
     antiCheatHistorySummary=d.history||{};
-    renderAntiCheatConsequences();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');
     renderAntiCheatPacketGuard(antiCheatPacketGuard,antiCheatHistorySummary);
     renderAntiCheatOreShield(antiCheatOreShield);
@@ -14102,7 +14181,7 @@ async function loadAntiCheat(showLoading=true){
       const packageCell=pkg?`<code title="Mod DB/live: ${esc(pkg)}">${esc(pkg.slice(0,18))}…</code>${manualPkg.length?`<div class="small">+ ${manualPkg.length} manual</div>`:''}`:manualPkg.length?`<code title="${esc(manualPkg.join('\n'))}">${esc(manualPkg[0].slice(0,18))}…</code><div class="small">Manual${manualPkg.length>1?` ×${manualPkg.length}`:''}</div>`:'<span class="muted">Not stored</span>';
       const contentCell=content?`<code title="Mod DB/live: ${esc(content)}">${esc(content.slice(0,18))}…</code>${manualContent.length?`<div class="small">+ ${manualContent.length} manual</div>`:''}`:manualContent.length?`<code title="${esc(manualContent.join('\n'))}">${esc(manualContent[0].slice(0,18))}…</code><div class="small">Manual${manualContent.length>1?` ×${manualContent.length}`:''}</div>`:'<span class="muted">Not stored</span>';
       const actions=currentSessionRole==='ReadOnly'?`<button data-ac-blacklist-manual="${esc(id)}">View manual</button>`:`<button data-ac-blacklist-manual="${esc(id)}">Manual hashes</button> <button data-ac-blacklist-resolve="${esc(id)}">Resolve Mod DB</button> <button data-ac-blacklist-remove="${esc(id)}">Remove</button>`;
-      return `<tr><td><code>${esc(id)}</code></td><td>${esc(release)}</td><td>${packageCell}</td><td>${contentCell}</td><td>${actions}</td></tr>`;
+      return `<tr><td><code>${esc(id)}</code><div class="small">Saved ID rule: ${esc(idPolicyLabel(savedRules,id))}</div></td><td>${esc(release)}</td><td>${packageCell}${fingerprintCopy(pkg||manualPkg[0],'package')}</td><td>${contentCell}${fingerprintCopy(content||manualContent[0],'content')}</td><td>${actions}</td></tr>`;
     }).join(''):'<tr><td colspan="5" class="muted">No forbidden client mods configured.</td></tr>';
     document.querySelectorAll('[data-ac-blacklist-remove]').forEach(b=>b.onclick=()=>updateAntiCheatBlacklist('remove',b.dataset.acBlacklistRemove));
     document.querySelectorAll('[data-ac-blacklist-resolve]').forEach(b=>b.onclick=()=>resolveAntiCheatBlacklistFingerprint(b.dataset.acBlacklistResolve));
@@ -14423,22 +14502,57 @@ function collectAntiCheatClientSettings(){
     runtimeChangeRescanCooldownSeconds:Math.round(acNum('acRuntimeChangeCooldown',30))
   };
 }
+const clientFields=['acRequireClient','acClientModDbVerification','acStrictClientModDbEnforcement','acRequireCurrentClientRelease','acRequireHardenedCapabilities','acStartupGateEnabled','acStartupGateBlockInteractions','acStartupGateRequireClean','acStartupGateDisconnectFailure','acStartupGateNoticeCooldown','acClientHelloGrace','acClientHelloDisconnectDelay','acHeartbeatTimeout','acRoutineChallengeTimeout','acStartupChallengeTimeout','acStartupHeartbeatExtension','acStartupHardLimit','acRescanMinutes','acRuntimeRescanOnChange','acRuntimeChangeCooldown'];
+const clientEdits=new Map();
+let clientSaving=false;
+for(const id of clientFields){
+  $(id).addEventListener('input',()=>{
+    clientEdits.set(id,Symbol());
+    $('acClientDraft').textContent='Unsaved client scan settings';
+  });
+}
 async function saveAntiCheatClientSettings(){
-  if(currentSessionRole==='ReadOnly')return;
+  if(clientSaving||currentSessionRole==='ReadOnly')return;
+  for(const id of clientFields){
+    const input=$(id);
+    if(input.type==='number'&&(!input.value||!input.reportValidity())){
+      input.focus();
+      $('acClientDraft').textContent='Enter a whole number from '+input.min+' to '+input.max+' in the highlighted field.';
+      return;
+    }
+  }
   const payload=collectAntiCheatClientSettings();
   if(!payload.requireClient&&!confirm('Client requirement is OFF. Players without Client Integrity will no longer be disconnected by the Anti-Cheat missing-client watchdog. Continue?'))return;
   if(!payload.clientModDbVerificationEnabled&&!confirm('Turn OFF official ModDB client-mod verification? Local inventory/blacklist checks remain, but modified copies of allowed ModDB releases will no longer be automatically compared to official fingerprints.'))return;
   if(payload.strictClientModDbEnforcementEnabled&&!antiCheatSnapshot.strictClientModDbEnforcementEnabled&&!confirm('Enable strict client-mod database enforcement now? Any reported third-party mod that does not exactly match the server baseline, an approved custom fingerprint, or an official same-version ModDB fingerprint will be kicked.'))return;
   if(payload.requireCurrentClientRelease&&!antiCheatSnapshot.requireCurrentClientRelease){const required=String(antiCheatSnapshot.expectedClientVersion||antiCheatSnapshot.serverCompanionVersion||'the server-installed version');if(!confirm(`Require every client to match server-installed Client Integrity v${required} now? Clients reporting a different semantic version will fail the startup compatibility gate until they install the same version.`))return;}
   if(payload.requireHardenedClientCapabilities&&!antiCheatSnapshot.requireHardenedClientCapabilities&&!confirm('Require hardened report-hash v2 and bound-heartbeat support now? Clients missing those capabilities will fail the startup compatibility gate.'))return;
-  const btn=$('acClientSettingsSave');
-  if(btn){btn.disabled=true;btn.dataset.originalText=btn.textContent;btn.textContent='Saving…';}
+  const btn=$('acClientSettingsSave'),status=$('acClientDraft');
+  const submitted=new Map(clientEdits),generation=authGeneration;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),30000);
+  clientSaving=btn.disabled=true;
+  status.textContent='Saving…';
   try{
-    const d=await api('/api/anticheat/client-settings',{method:'POST',body:JSON.stringify(payload)});
+    const d=await api('/api/anticheat/client-settings',{method:'POST',signal:controller.signal,body:JSON.stringify(payload)});
+    if(generation!==authGeneration)return;
+    if(d?.success!==true)throw new Error('Unconfirmed');
+    ++policyRevision;
+    for(const [id,token] of submitted)if(clientEdits.get(id)===token)clientEdits.delete(id);
+    status.textContent=clientEdits.size?'Saved. Newer edits are unsaved.':'Client scan settings saved.';
     toast(d.message||'Client scan settings saved.','success');
-    await loadAntiCheat(false);
-  }catch(e){toast(e.message,'error');await loadAntiCheat(false);}
-  finally{if(btn){btn.disabled=currentSessionRole==='ReadOnly';btn.textContent=btn.dataset.originalText||'Save Client Scan Settings';delete btn.dataset.originalText;}}
+  }catch(e){
+    if(generation===authGeneration){
+      status.textContent=e.status===400?e.message:'Save unconfirmed. Check the server audit history before retrying.';
+      toast(status.textContent,'error');
+    }
+    return;
+  }finally{
+    clearTimeout(timer);
+    clientSaving=false;
+    btn.disabled=currentSessionRole==='ReadOnly';
+  }
+  await loadAntiCheat(false);
 }
 async function loadAntiCheatFullConfig(){
   if(!$('acFullConfigJson'))return;
@@ -14849,6 +14963,7 @@ async function setAntiCheatBuildLock(enabled){
 
 function applySimpleAntiCheatEnforcement(){
   if(currentSessionRole==='ReadOnly'){toast('Read-only sessions cannot change Anti-Cheat enforcement.','error');return;}
+  if(policyDraft&&!confirm('Replace unsaved enforcement edits with the quick setup?'))return;
   const forbidden=String($('acSimpleForbiddenAction')?.value||'Kick');
   const missing=String($('acSimpleMissingAction')?.value||'Kick');
   const suspicious=String($('acSimpleSuspiciousAction')?.value||'Freeze');
@@ -14858,6 +14973,7 @@ function applySimpleAntiCheatEnforcement(){
   const duration=String($('acSimpleDuration')?.value||'2h').trim()||'2h';
   const now=Date.now();
   const rules=[
+    {id:`simple-forbidden-id-${now}`,name:'Forbidden mod ID',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',subject:'',action:$('acSimpleForbiddenIdAction').value,duration,message:'Forbidden client mod: {subject}.'},
     {id:`simple-forbidden-${now}`,name:'Exact forbidden client fingerprint',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD_FINGERPRINT',subject:'',action:forbidden,duration,message:'Forbidden client modification detected: {subject} ({code}).'},
     {id:`simple-forbidden-assembly-${now}`,name:'Exact forbidden assembly fingerprint',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_ASSEMBLY_FINGERPRINT',subject:'',action:forbidden,duration,message:'Forbidden client assembly fingerprint detected: {subject} ({code}).'},
     {id:`simple-missing-${now}`,name:'Required Client Integrity missing',enabled:true,triggerType:'FindingCode',triggerValue:'CLIENT_MISSING',subject:'',action:missing,duration,message:"Newfie's Client Integrity is required to play on this server."},
@@ -14867,23 +14983,30 @@ function applySimpleAntiCheatEnforcement(){
   if($('acSimpleEnableRiskBan')?.checked){
     rules.push({id:`simple-riskban-${now}`,name:`Critical risk ≥ ${banRisk}`,enabled:true,triggerType:'RiskAtLeast',triggerValue:String(banRisk),subject:'',action:'TempBan',duration,message:'Critical Anti-Cheat risk {risk}. Finding: {code}. Temporary restriction: {duration}.'});
   }
+  if(rules[0].action==='Log' && antiCheatConsequenceRules.some(r=>r.enabled!==false&&r.triggerType==='FindingCode'&&String(r.triggerValue).toUpperCase()==='FORBIDDEN_MOD'&&r.action!=='Log') &&
+    !confirm('This setup replaces existing forbidden ID actions with logging only. Continue?'))return;
   antiCheatConsequenceRules=rules;
-  renderAntiCheatConsequences();
+  renderAntiCheatConsequences();markPolicyDraft();
   $('acConsequenceState').textContent=`${rules.length} generated rule${rules.length===1?'':'s'} — review then Save Rules`;
   toast('Quick Enforcement Setup applied to the rule editor. Review and Save Rules to make it live.','success');
 }
 
 function addAntiCheatPreset(kind){
+  if(currentSessionRole==='ReadOnly')return;
+  if(document.querySelector("#acConsequenceRows tr[data-ac-rule]"))antiCheatConsequenceRules=collectAntiCheatConsequences();
   const presets={
-    'forbidden-log':{name:'Forbidden mod detected',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD_FINGERPRINT',subject:'',action:'Log',duration:'30m',message:'Forbidden client mod detected for {player}: {subject} ({code}).'},
+    'forbidden-log':{name:'Forbidden mod ID',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',subject:'',action:'Log',duration:'30m',message:'Forbidden client mod: {subject}.'},
+    'forbidden-kick':{name:'Forbidden mod ID',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD',subject:'',action:'Kick',duration:'30m',message:'Remove the forbidden mod {subject} before reconnecting.'},
+    'fingerprint-log':{name:'Forbidden mod detected',enabled:true,triggerType:'FindingCode',triggerValue:'FORBIDDEN_MOD_FINGERPRINT',subject:'',action:'Log',duration:'30m',message:'Forbidden client mod detected for {player}: {subject} ({code}).'},
     'missing-kick':{name:'Client required',enabled:true,triggerType:'FindingCode',triggerValue:'CLIENT_MISSING',subject:'',action:'Kick',duration:'30m',message:"Newfie's Client Integrity is required to play on this server."},
     'suspicious-freeze':{name:'Suspicious player review',enabled:true,triggerType:'Status',triggerValue:'Suspicious',subject:'',action:'Freeze',duration:'10m',message:'Your client integrity state requires staff review. Risk: {risk}.'},
-    'highrisk-kick':{name:'Very high risk kick',enabled:true,triggerType:'RiskScore',triggerValue:'80',subject:'',action:'Kick',duration:'30m',message:'Anti-Cheat enforcement triggered at risk {risk}. Finding: {code}. Contact staff if you believe this is an error.'}
+    'highrisk-kick':{name:'Very high risk kick',enabled:true,triggerType:'RiskAtLeast',triggerValue:'80',subject:'',action:'Kick',duration:'30m',message:'Anti-Cheat enforcement triggered at risk {risk}. Finding: {code}. Contact staff if you believe this is an error.'}
   };
   const p=presets[kind];if(!p)return;
   antiCheatConsequenceRules.push(Object.assign({id:`web-${Date.now()}-${Math.random().toString(16).slice(2)}`},p));
   renderAntiCheatConsequences();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');
+  markPolicyDraft();
   toast('Preset added. Review it, then Save Rules.','success');
 }
 function newAntiCheatConsequenceRule(){
@@ -14893,9 +15016,9 @@ function renderAntiCheatConsequences(){
   const ro=currentSessionRole==='ReadOnly';
   $('acConsequenceState').textContent=`${antiCheatConsequenceRules.length} rule${antiCheatConsequenceRules.length===1?'':'s'} configured`;
   $('acConsequenceAdd').disabled=ro;
-  $('acConsequenceSave').disabled=ro;
+  $('acConsequenceSave').disabled=ro||policySaving;
   $('acConsequenceApplyCurrent').disabled=ro;
-  ['acSimpleForbiddenAction','acSimpleMissingAction','acSimpleSuspiciousAction','acSimpleKickRisk','acSimpleBanRisk','acSimpleDuration','acSimpleEnableRiskBan','acSimpleApply'].forEach(id=>{const e=$(id);if(e)e.disabled=ro;});
+  ['acSimpleForbiddenIdAction','acSimpleForbiddenAction','acSimpleMissingAction','acSimpleSuspiciousAction','acSimpleKickRisk','acSimpleBanRisk','acSimpleDuration','acSimpleEnableRiskBan','acSimpleApply'].forEach(id=>{const e=$(id);if(e)e.disabled=ro;});
   const dis=ro?' disabled':'';
   $('acConsequenceRows').innerHTML=antiCheatConsequenceRules.length?antiCheatConsequenceRules.map((r,i)=>`<tr data-ac-rule="${i}">
     <td><input data-field="enabled" type="checkbox"${r.enabled!==false?' checked':''}${dis}></td>
@@ -14909,7 +15032,7 @@ function renderAntiCheatConsequences(){
     <td><button data-ac-rule-preview="${i}">Preview</button> ${ro?'<span class="muted">Read only</span>':`<button class="danger" data-ac-rule-remove="${i}">Remove</button>`}</td>
   </tr>`).join(''):'<tr><td colspan="9" class="muted">No rules configured. Without rules, anti-cheat detects and reports but performs no automatic moderation action.</td></tr>';
   document.querySelectorAll('[data-ac-rule-preview]').forEach(b=>b.onclick=()=>previewAntiCheatConsequence(Number(b.dataset.acRulePreview)));
-  document.querySelectorAll('[data-ac-rule-remove]').forEach(b=>b.onclick=()=>{antiCheatConsequenceRules.splice(Number(b.dataset.acRuleRemove),1);renderAntiCheatConsequences();
+  document.querySelectorAll('[data-ac-rule-remove]').forEach(b=>b.onclick=()=>{antiCheatConsequenceRules=collectAntiCheatConsequences();antiCheatConsequenceRules.splice(Number(b.dataset.acRuleRemove),1);renderAntiCheatConsequences();markPolicyDraft();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');});
 }
 function previewAntiCheatConsequence(index){
@@ -14932,19 +15055,46 @@ function collectAntiCheatConsequences(){
   });
 }
 async function saveAntiCheatConsequences(){
+  if(policySaving||currentSessionRole==='ReadOnly')return;
   const rules=collectAntiCheatConsequences();
   const disruptive=rules.filter(r=>r.enabled&&r.action!=='Log');
   const applyCurrent=$('acConsequenceApplyCurrent').checked;
   if(disruptive.length&&!confirm(`Save ${rules.length} consequence rule(s)? ${disruptive.length} enabled rule(s) can automatically kick, temporarily ban, or freeze players.`))return;
   if(applyCurrent){const typed=prompt('This can immediately punish currently matching online players. Type APPLY to continue:','');if(typed!=='APPLY')return;}
+  policySaving=true;
+  $('acConsequenceSave').disabled=true;
+  $('acConsequenceState').textContent='Saving rules…';
+  // Applying sanctions is a one-shot choice, even if confirmation is lost.
+  $('acConsequenceApplyCurrent').checked=false;
+  const generation=authGeneration;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),30000);
   try{
-    const d=await api('/api/anticheat/consequences',{method:'POST',body:JSON.stringify({rules,applyCurrent})});
+    const d=await api('/api/anticheat/consequences',{method:'POST',signal:controller.signal,body:JSON.stringify({rules,applyCurrent})});
+    if(generation!==authGeneration)return;
+    if(d?.success!==true)throw new Error('Save unconfirmed');
+    ++policyRevision;
+    policyDraft=JSON.stringify(rules)!==JSON.stringify(collectAntiCheatConsequences());
+    $('acConsequenceState').textContent=policyDraft?'Submitted rules saved. Newer edits are unsaved.':'Rules saved';
     toast(d.message||'Consequence policy saved.','success');
-    $('acConsequenceApplyCurrent').checked=false;
-    await loadAntiCheat(false);
-  }catch(e){toast(e.message,'error');}
+  }catch(e){
+    if(generation===authGeneration){
+      policyDraft=true;
+      const message=e.status>=400&&e.status<500?'Save rejected. '+e.message:
+        'Save unconfirmed. Check server rules and audit history before applying again.';
+      $('acConsequenceState').textContent=message;
+      toast(message,'error');
+    }
+    return;
+  }finally{
+    clearTimeout(timer);
+    policySaving=false;
+    $('acConsequenceSave').disabled=currentSessionRole==='ReadOnly';
+  }
+  await loadAntiCheat(false);
 }
-$('acConsequenceAdd').onclick=()=>{antiCheatConsequenceRules.push(newAntiCheatConsequenceRule());renderAntiCheatConsequences();
+$('acConsequenceRows').addEventListener('input',markPolicyDraft);
+$('acConsequenceAdd').onclick=()=>{antiCheatConsequenceRules=collectAntiCheatConsequences();antiCheatConsequenceRules.push(newAntiCheatConsequenceRule());renderAntiCheatConsequences();markPolicyDraft();
     if($('acEnforcementSummary'))$('acEnforcementSummary').innerHTML=metric('Rules',antiCheatConsequenceRules.length)+metric('Enabled',antiCheatConsequenceRules.filter(r=>r.enabled!==false).length,'good')+metric('Disruptive',antiCheatConsequenceRules.filter(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||''))).length,antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'warn':'neutral')+metric('Mode',antiCheatConsequenceRules.some(r=>r.enabled!==false&&['Kick','TempBan','Freeze'].includes(String(r.action||'')))?'Active enforcement':'Observe / log','neutral');};
 document.querySelectorAll('[data-ac-preset]').forEach(b=>b.onclick=()=>addAntiCheatPreset(b.dataset.acPreset));
 $('acConsequenceSave').onclick=()=>saveAntiCheatConsequences();

@@ -500,6 +500,18 @@ public sealed partial class WebDashboardService : IDisposable
     private TcpListener? listener;
     private CancellationTokenSource? listenerCts;
     private Task? listenerTask;
+    private long listenerHealthId = -1;
+    private bool retryBind;
+
+    private void CheckListenerHealth()
+    {
+        if (disposed || !config.Enabled) return;
+        lock (stateLock)
+        {
+            if (!retryBind && listenerTask?.IsCompleted != true) return;
+        }
+        RestartListener();
+    }
     private Channel<QueuedWebClient>? webRequestQueue;
     private List<Task> webWorkerTasks = new();
     private string lastError = "";
@@ -528,7 +540,7 @@ public sealed partial class WebDashboardService : IDisposable
     {
         get
         {
-            lock (stateLock) return listener != null;
+            lock (stateLock) return listener != null && listenerTask is { IsCompleted: false };
         }
     }
 
@@ -661,6 +673,9 @@ public sealed partial class WebDashboardService : IDisposable
         else
             api.Logger.Notification("[WebDashboard] disabled by saved config. Fresh installs default to local loopback access.");
 
+        if (listenerHealthId < 0)
+            listenerHealthId = api.Event.RegisterGameTickListener(_ => CheckListenerHealth(), 30_000);
+
         // This ModSystem starts before the integrated Login Protection and
         // Animal Limiter systems. Running the self-test synchronously here makes
         // those healthy subsystems look missing. Defer the startup report until
@@ -703,6 +718,7 @@ public sealed partial class WebDashboardService : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        if (listenerHealthId >= 0) api.Event.UnregisterGameTickListener(listenerHealthId);
 
         StopListener();
         api.Event.GameWorldSave -= OnGameWorldSave;
@@ -815,25 +831,45 @@ public sealed partial class WebDashboardService : IDisposable
         if (!IPAddress.IsLoopback(parsedAddress) && !PasswordConfigured)
             return "Remote/non-loopback binding requires an admin password. Set the web password first.";
 
-        config.BindAddress = value;
-        config.Clamp();
-        SaveConfig();
-
-        if (config.Enabled) RestartListener();
-        return IsRunning || !config.Enabled
-            ? $"Bind address set to {config.BindAddress}."
-            : $"Bind saved, but listener failed: {LastError}";
+        return ChangeEndpoint(value, config.Port);
     }
 
     public string SetPort(int value)
     {
-        config.Port = Math.Clamp(value, 1, 65535);
-        SaveConfig();
+        if (value is < 1 or > 65535) return "Web port must be between 1 and 65535.";
+        return ChangeEndpoint(config.BindAddress, value);
+    }
 
+    private string ChangeEndpoint(string address, int port)
+    {
+        string previousAddress = config.BindAddress;
+        int previousPort = config.Port;
+        bool running = IsRunning;
+        if (running && previousAddress == address && previousPort == port)
+            return $"Already listening at {ListenAddress}.";
+
+        config.BindAddress = address;
+        config.Port = port;
         if (config.Enabled) RestartListener();
-        return IsRunning || !config.Enabled
-            ? $"Web port set to {config.Port}."
-            : $"Port saved, but listener failed: {LastError}";
+        if (running && !IsRunning)
+        {
+            string error = LastError.Replace(" Retrying within 30 seconds.", "");
+            config.BindAddress = previousAddress;
+            config.Port = previousPort;
+            RestartListener();
+            return IsRunning ? $"Change failed: {error} Restored {ListenAddress}."
+                : $"Change failed: {error} Previous address also unavailable: {LastError}";
+        }
+        try { SaveConfig(); }
+        catch
+        {
+            config.BindAddress = previousAddress;
+            config.Port = previousPort;
+            if (config.Enabled) RestartListener();
+            throw;
+        }
+        return IsRunning || !config.Enabled ? $"Web endpoint set to {address}:{port}."
+            : $"Web endpoint saved but unavailable: {LastError}";
     }
 
     public string SetPublicUrl(string? value)
@@ -3392,6 +3428,7 @@ public sealed partial class WebDashboardService : IDisposable
 
     private void RestartListener()
     {
+        retryBind = false;
         StopListener();
 
         if (!config.Enabled) return;
@@ -3500,7 +3537,8 @@ public sealed partial class WebDashboardService : IDisposable
                 listenerTask = null;
                 webRequestQueue = null;
                 webWorkerTasks = new List<Task>();
-                lastError = $"{ex.GetType().Name}: {ex.Message}";
+                retryBind = ex is SocketException;
+                lastError = $"{ex.GetType().Name}: {ex.Message}" + (retryBind ? " Retrying within 30 seconds." : "");
             }
 
             api.Logger.Error(

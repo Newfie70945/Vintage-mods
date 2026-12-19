@@ -1,5 +1,17 @@
 # Current release changes
 
+## Server Essentials Suite 1.2.57 and Server Optimizer 1.1.14
+
+- Client scan settings preserve individual edits through live refreshes and interrupted saves, validate timing limits, and prevent duplicate submissions.
+- Enforcement saves ignore outdated refreshes, retain edits on timeout and reset the option to apply actions to online players after each submission.
+- WebPanel keeps enforcement edits through failed connection checks, blocks duplicate saves, warns on unconfirmed logout and ignores late responses from previous sessions.
+- WebPanel retries failed socket binds, restores the working endpoint after a failed change, checks login cookies, and keeps unsaved enforcement edits during refreshes. In-game settings defer redraws.
+- Starter kits preserve the captured age of food until claim. Normal spoilage resumes after delivery.
+- Anti-Cheat recognizes gimapcore under gimap, separates mod ID actions from fingerprint actions and supports copying full hashes. The verifier accepts game-generated IDs and trailing commas while retaining exact fingerprint checks.
+- Optimizer checks both barrel stacks for persistent and temporary attribute changes, falls back to native scans above 4 KiB, and adds optional adaptive block simulation budgets. The paired Suite binary is recognized for OreShield compatibility.
+- Ignore late diagnostic download responses after a new login. Warn before discarding unsaved rule edits. Match gimapcore for forbidden ID rules scoped to gimap. Adaptive scheduling uses the configured server tick interval.
+- Version-only updates for AntiCheat Client 1.1.30, ChatGuard 2.1.7, Discord Link 1.0.17 and Player List 1.1.4. MOTD remains at 2.1.8. See [installation and verification notes](docs/PANEL-KITS-HOTFIX.md).
+
 ## Server Essentials Suite 1.2.56 · ms11-admin-tools1
 
 - Add the admin `/disguise` command with ownership-aware cleanup, dimension-aware followers, and ghost-mode restoration.

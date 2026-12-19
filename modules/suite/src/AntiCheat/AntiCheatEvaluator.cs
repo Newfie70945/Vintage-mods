@@ -21,13 +21,26 @@ public sealed class AntiCheatEvaluator
         var findings = (clientFindings ?? Array.Empty<ScanFindingDto>())
             .Select(NormalizeClientFinding)
             .ToList();
-        var byId = mods.Where(m => !string.IsNullOrWhiteSpace(m.ModId)).GroupBy(m => m.ModId, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var byId = mods.Where(m => !string.IsNullOrWhiteSpace(m.ModId)).GroupBy(m => m.ModId.Trim(), StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         foreach (string id in config.RequiredClientModIds.Where(x => !string.IsNullOrWhiteSpace(x)))
             if (!byId.ContainsKey(id)) AddUnique(findings, Finding("ServerPolicy", "REQUIRED_MOD_MISSING", AntiCheatSeverity.High, "A server-required client mod is missing.", id, "required-mod-id"));
 
-        foreach (string id in config.ForbiddenModIds.Where(x => !string.IsNullOrWhiteSpace(x)))
-            if (byId.ContainsKey(id)) AddUnique(findings, Finding("ServerPolicy", "FORBIDDEN_MOD", AntiCheatSeverity.Critical, "A forbidden client mod is loaded.", id, "mod-id"));
+        foreach (string configured in config.ForbiddenModIds.Where(x => !string.IsNullOrWhiteSpace(x)))
+        {
+            string id = configured.Trim();
+            CheckForbidden(id);
+            if (id.Equals("gimap", StringComparison.OrdinalIgnoreCase) &&
+                !config.ForbiddenModIds.Contains("gimapcore", StringComparer.OrdinalIgnoreCase))
+                CheckForbidden("gimapcore");
+        }
+
+        void CheckForbidden(string id)
+        {
+            if (byId.TryGetValue(id, out var mod))
+                AddUnique(findings, Finding("ServerPolicy", "FORBIDDEN_MOD", AntiCheatSeverity.Critical,
+                    "A forbidden client mod is loaded.", mod.ModId.Trim(), "mod-id"));
+        }
 
         EvaluateFingerprintBlacklist(mods, assemblies, findings);
         EvaluateCanonicalModConsistency(mods, assemblies, canonicalMods, findings);

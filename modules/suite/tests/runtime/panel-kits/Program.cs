@@ -1,0 +1,147 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using System.Text;
+
+string game = Environment.GetEnvironmentVariable("VINTAGE_STORY") ?? throw new Exception("Set VINTAGE_STORY");
+string assembly = Environment.GetEnvironmentVariable("NSS_ASSEMBLY") ?? throw new Exception("Set NSS_ASSEMBLY");
+var roots = new[] { game, Path.Combine(game, "Lib"), Path.Combine(game, "Mods"), Path.GetDirectoryName(assembly)! };
+AssemblyLoadContext.Default.Resolving += (context, name) => {
+    foreach (var root in roots) { var path = Path.Combine(root, name.Name + ".dll"); if (File.Exists(path)) return context.LoadFromAssemblyPath(path); }
+    return null;
+};
+var mod = AssemblyLoadContext.Default.LoadFromAssemblyPath(assembly);
+void Check(bool value,string label) { if(!value)throw new Exception(label); }
+var api=Assembly.Load("VintagestoryAPI");
+dynamic Tree()=>Activator.CreateInstance(api.GetType("Vintagestory.API.Datastructures.TreeAttribute",true)!)!;
+dynamic attrs=Tree();
+dynamic state=attrs.GetOrAddTreeAttribute("transitionstate");
+state.SetDouble("lastUpdatedTotalHours",20d);
+state.SetDouble("createdTotalHours",17d);
+state.SetString("custom","unchanged");
+dynamic copy=attrs.Clone();
+mod.GetType("BlockLogger.PlayerCommands.StarterKitFreshness",true)!.GetMethod("Rebase",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[(object)copy,2000d]);
+dynamic updated=copy.GetTreeAttribute("transitionstate");
+Check(updated.GetDouble("lastUpdatedTotalHours",0d)==2000d && updated.GetDouble("createdTotalHours",0d)==1997d,"kit clock");
+Check(updated.GetString("custom","")=="unchanged" && state.GetDouble("lastUpdatedTotalHours",0d)==20d,"template and metadata");
+
+dynamic cfg=Activator.CreateInstance(mod.GetType("BlockLogger.AntiCheat.AntiCheatConfig",true)!)!;
+var evalType=mod.GetType("BlockLogger.AntiCheat.AntiCheatEvaluator",true)!;
+var eval=Activator.CreateInstance(evalType,[(object)cfg]);
+var dto=mod.GetType("NewfiesAntiCheat.Shared.Models.ClientModDto",true)!;
+foreach(string id in new[]{"gimap","gimapcore","SubtleParticlesPlus","smithingmacrodebug","gimapcoreextra"}){
+    dynamic client=Activator.CreateInstance(dto)!;
+    client.ModId=id;
+    var mods=Array.CreateInstance(dto,1);
+    mods.SetValue(client,0);
+    var result=(ITuple)evalType.GetMethod("Evaluate")!.Invoke(eval,[mods,null,null,null,null,null,null])!;
+    dynamic scanSession=Activator.CreateInstance(mod.GetType("BlockLogger.AntiCheat.AntiCheatSession",true)!)!;
+    dynamic rule=Activator.CreateInstance(mod.GetType("BlockLogger.AntiCheat.AntiCheatConsequenceRule",true)!)!;
+    scanSession.Findings=(dynamic)result[2]!;
+    rule.Subject="gimap";
+    rule.TriggerType="FindingCode";
+    rule.TriggerValue="FORBIDDEN_MOD";
+    rule.Action="Kick";
+    var match=mod.GetType("BlockLogger.AntiCheat.AntiCheatService",true)!.GetMethod("MatchConsequence",BindingFlags.Static|BindingFlags.NonPublic)!;
+    var decision=(ITuple)match.Invoke(null,[(object)rule,(object)scanSession])!;
+    Check((bool)decision[0]! == (id is "gimap" or "gimapcore"),"subject rule for "+id);
+    var findings=((System.Collections.IEnumerable)result[2]!).Cast<dynamic>();
+    Check(findings.Any(f=>f.Code=="FORBIDDEN_MOD" && f.Subject==id)==(id!="gimapcoreextra"),id);
+}
+Console.WriteLine("PASS starter kit clock, preserved age and template, forbidden IDs and near miss");
+
+var read=mod.GetType("BlockLogger.AntiCheat.ModPackageIdentity",true)!.GetMethod("Read",BindingFlags.NonPublic|BindingFlags.Static)!;
+ITuple Identity(string text)
+{
+    using var bytes=new MemoryStream();
+    using(var zip=new System.IO.Compression.ZipArchive(bytes,System.IO.Compression.ZipArchiveMode.Create,true))
+    using(var writer=new StreamWriter(zip.CreateEntry("modinfo.json").Open()))
+        writer.Write(text);
+    bytes.Position=0;
+    using var archive=new System.IO.Compression.ZipArchive(bytes);
+    return (ITuple)read.Invoke(null,[archive.Entries.Single()])!;
+}
+Check((string)Identity("""{"name":"Color Tooltip for Nutrient Level","version":"2.0.0"}""")[0]! == "colortooltipfornutrientlevel","game generated ID");
+Check((string)Identity("""{"name":"Silent Plate Armor","modid":"silentplatearmorboomycraft","version":"1.0.0",}""")[0]! == "silentplatearmorboomycraft","explicit ID");
+try
+{
+    Identity("""{"modid":"first","ModId":"second"}""");
+    throw new Exception("duplicate IDs accepted");
+}
+catch(TargetInvocationException ex) when(ex.InnerException is InvalidDataException) { }
+Console.WriteLine("PASS generated ID, trailing comma and rejection of conflicting IDs");
+
+// Use the actual Suite HTTP parser, router, password hashing and cookie handling.
+// The only game dependencies used on these three routes are logging and feature flags.
+const BindingFlags hidden=BindingFlags.NonPublic|BindingFlags.Instance;
+var web=mod.GetType("BlockLogger.WebDashboard.WebDashboardService",true)!;
+var parameters=web.GetConstructors().Single().GetParameters();
+var stub=DispatchProxy.Create(parameters[0].ParameterType,typeof(Stub));
+var module=RuntimeHelpers.GetUninitializedObject(parameters[1].ParameterType);
+var features=module.GetType().GetField("features",hidden)!;
+dynamic settings=Activator.CreateInstance(features.FieldType)!;
+settings.OperationsCenter=false;
+features.SetValue(module,settings);
+var service=Activator.CreateInstance(web,[stub,module])!;
+web.GetMethod("SetPasswordHash",hidden)!.Invoke(service,["local-test-password"]);
+using var listener=new TcpListener(IPAddress.Loopback,0);
+listener.Start();
+using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+using var clientHttp=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip});
+clientHttp.BaseAddress=new Uri($"http://{listener.LocalEndpoint}/");
+async Task<string> Request(HttpRequestMessage msg)
+{
+    var response=clientHttp.SendAsync(msg,deadline.Token);
+    using(var socket=await listener.AcceptTcpClientAsync(deadline.Token))
+    {
+        var stream=socket.GetStream();
+        var parse=(Task)web.GetMethod("ReadRequestAsync",hidden)!.Invoke(service,[stream,deadline.Token])!;
+        await parse;
+        var request=parse.GetType().GetProperty("Result")!.GetValue(parse);
+        await (Task)web.GetMethod("RouteAsync",hidden)!.Invoke(service,[stream,request,IPAddress.Loopback,deadline.Token])!;
+    }
+    using var result=await response;
+    result.EnsureSuccessStatusCode();
+    return await result.Content.ReadAsStringAsync();
+}
+Check((await Request(new(HttpMethod.Get,"/"))).Contains("id=\"loginForm\""),"compressed dashboard");
+Check((await Request(new(HttpMethod.Get,"/api/session"))).Contains("\"authenticated\":false"),"anonymous rejection");
+var login=await Request(new(HttpMethod.Post,"/api/login"){Content=new StringContent("""{"username":"admin","password":"local-test-password"}""",Encoding.UTF8,"application/json")});
+var session=await Request(new(HttpMethod.Get,"/api/session"));
+Check(login.Contains("csrfToken")&&session.Contains("\"authenticated\":true"),"login and session cookie");
+Console.WriteLine("PASS real loopback dashboard, anonymous check, password login and session cookie");
+
+// Start the real accept loop with a transient port collision, then recover.
+dynamic dashboard=service;
+using var collision=new TcpListener(IPAddress.Loopback,0);
+collision.Start();
+int port=((IPEndPoint)collision.LocalEndpoint).Port;
+dashboard.Config.BindAddress="127.0.0.1";
+dashboard.Config.Port=port;
+dashboard.Config.Enabled=true;
+void Lifecycle(string name)=>web.GetMethod(name,hidden)!.Invoke(service,null);
+try
+{
+    Lifecycle("RestartListener");
+    Check(!dashboard.IsRunning,"occupied port must fail");
+    collision.Stop();
+    Lifecycle("CheckListenerHealth");
+    Check(dashboard.IsRunning,"health check must recover after port release");
+    using var other=new TcpListener(IPAddress.Loopback,0);
+    other.Start();
+    string failure=dashboard.SetPort(((IPEndPoint)other.LocalEndpoint).Port);
+    Check(failure.Contains("Restored") && dashboard.Config.Port==port && dashboard.IsRunning,"port rollback");
+    using var http=new HttpClient(new HttpClientHandler{UseProxy=false,AutomaticDecompression=DecompressionMethods.GZip});
+    var body=await http.GetStringAsync($"http://127.0.0.1:{port}/",deadline.Token);
+    Check(body.Contains("id=\"loginForm\""),"recovered listener serves dashboard");
+    Console.WriteLine("PASS occupied port recovery and working endpoint rollback");
+}
+finally { Lifecycle("StopListener"); }
+
+public class Stub:DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? method,object?[]? values) =>
+        method!.Name=="get_Logger" ? Create(method.ReturnType,typeof(Stub)) : null;
+}
