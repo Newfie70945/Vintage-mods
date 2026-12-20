@@ -1389,29 +1389,8 @@ public sealed class AntiCheatService : IDisposable
                         : "The ZIP contains more than one root modinfo.json.", null);
 
                 var modInfo = modInfoEntries[0];
-                if (modInfo.Length < 2 || modInfo.Length > 1024 * 1024)
-                    return (false, "The uploaded modinfo.json is invalid or unexpectedly large.", null);
-
-                using var stream = modInfo.Open();
-                using var doc = JsonDocument.Parse(stream);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                    return (false, "The uploaded modinfo.json must contain a JSON object.", null);
-
-                static string ReadString(JsonElement root, string name)
-                {
-                    foreach (var property in root.EnumerateObject())
-                    {
-                        if (!property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
-                        return property.Value.ValueKind == JsonValueKind.String
-                            ? (property.Value.GetString() ?? "").Trim()
-                            : property.Value.ToString().Trim();
-                    }
-                    return "";
-                }
-
-                modId = NormalizeModId(ReadString(doc.RootElement, "modid"));
-                version = ReadString(doc.RootElement, "version");
-                displayName = ReadString(doc.RootElement, "name");
+                (modId, version, displayName) = ModPackageIdentity.Read(modInfo);
+                modId = NormalizeModId(modId);
             }
 
             if (modId.Length == 0) return (false, "The uploaded modinfo.json does not contain a valid ModID.", null);
@@ -1560,6 +1539,8 @@ public sealed class AntiCheatService : IDisposable
                 modDbVerificationCacheEstimatedBytes = 0;
                 foreach (var entry in store.Entries.Where(x => x != null && x.CheckedUtc >= cutoff).OrderBy(x => x.CheckedUtc))
                 {
+                    // Retry failures cached by the previous, stricter modinfo parser.
+                    if (store.SchemaVersion < 4 && !string.Equals(entry.Status, "Resolved", StringComparison.OrdinalIgnoreCase)) continue;
                     entry.Releases ??= new();
                     if (entry.Releases.Count == 0 && entry.Release != null) entry.Releases.Add(entry.Release);
                     if (entry.Release == null && entry.Releases.Count > 0) entry.Release = entry.Releases[0];
@@ -6415,7 +6396,10 @@ public sealed class AntiCheatService : IDisposable
         var finding = session.Findings.FirstOrDefault(f =>
             !AntiCheatObservationPolicy.IsReviewOnly(f.Code,f.Evidence) &&
             string.Equals(f.Code, rule.TriggerValue, StringComparison.OrdinalIgnoreCase) &&
-            (string.IsNullOrWhiteSpace(rule.Subject) || string.Equals(f.Subject, rule.Subject, StringComparison.OrdinalIgnoreCase)));
+            (string.IsNullOrWhiteSpace(rule.Subject) || string.Equals(f.Subject, rule.Subject, StringComparison.OrdinalIgnoreCase) ||
+             (string.Equals(f.Code, "FORBIDDEN_MOD", StringComparison.OrdinalIgnoreCase) &&
+              string.Equals(rule.Subject, "gimap", StringComparison.OrdinalIgnoreCase) &&
+              string.Equals(f.Subject, "gimapcore", StringComparison.OrdinalIgnoreCase))));
         return finding == null
             ? (false, "finding:" + rule.TriggerValue, null)
             : (true, $"finding:{finding.Code}:{finding.Subject}", finding);

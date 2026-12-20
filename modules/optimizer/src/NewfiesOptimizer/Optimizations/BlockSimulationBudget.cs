@@ -13,12 +13,25 @@ public static class BlockSimulationBudget
 {
     private static volatile bool enabled;
     private static int budgetMs=5;
+    private static int adaptiveCeiling;
+    [ThreadStatic] private static long lastPass;
+    private static double targetMs;
+    public static void SetAdaptive(bool active, int ceiling, double tickMs)
+    {
+        Volatile.Write(ref targetMs,tickMs);
+        Volatile.Write(ref adaptiveCeiling,active && double.IsFinite(tickMs) && tickMs>0 ? Math.Clamp(ceiling,1,20) : 0);
+        lastPass=0;
+    }
+    // Grant at most half the headroom from the previous pass interval.
+    internal static double EffectiveBudget(int baseline,int ceiling,double intervalMs,double tickMs) =>
+        ceiling<=baseline || intervalMs<=0 || intervalMs>=tickMs
+            ? baseline : Math.Min(ceiling,baseline+(tickMs-intervalMs)/2);
     private static int pressureFallback;
     public static bool PressureFallback => Volatile.Read(ref pressureFallback)!=0;
     private static long deferred, failures, passes, queueDepth, peakQueue;
     public const int HighWater=8192;
     [ThreadStatic] private static Scope current;
-    public struct Scope { internal bool Active, Deferred; internal long Start; internal int Checks; }
+    public struct Scope { internal bool Active, Deferred; internal long Start; internal int Checks; internal double Limit; }
     public static MethodInfo Target=>AccessTools.Method(typeof(ServerSystemBlockSimulation),nameof(ServerSystemBlockSimulation.OnServerTick));
     public static MethodInfo Empty=>AccessTools.PropertyGetter(typeof(ConcurrentQueue<object>),nameof(ConcurrentQueue<object>.IsEmpty));
     public static MethodBase[] Dependencies=>[Target,Empty,AccessTools.Method(typeof(ConcurrentQueue<object>),nameof(ConcurrentQueue<object>.TryDequeue))];
@@ -36,7 +49,15 @@ public static class BlockSimulationBudget
     {
         __state=current;
         current=new Scope{Active=enabled,Start=Stopwatch.GetTimestamp()};
-        if(current.Active)Interlocked.Increment(ref passes);
+        if(current.Active)
+        {
+            Interlocked.Increment(ref passes);
+            int ceiling=Volatile.Read(ref adaptiveCeiling);
+            double interval=ceiling>0 && lastPass!=0 && !__state.Active
+                ? Stopwatch.GetElapsedTime(lastPass,current.Start).TotalMilliseconds : 0;
+            current.Limit=EffectiveBudget(Volatile.Read(ref budgetMs),ceiling,interval,Volatile.Read(ref targetMs));
+            if(!__state.Active)lastPass=current.Start;
+        }
     }
     public static bool ShouldStop(ConcurrentQueue<object> queue)
     {
@@ -52,7 +73,7 @@ public static class BlockSimulationBudget
             if(count>HighWater){Volatile.Write(ref pressureFallback,1);enabled=false;current.Active=false;Interlocked.Increment(ref failures);}
             return false; // at least one native dispatch may progress
         }
-        if(Stopwatch.GetElapsedTime(current.Start).TotalMilliseconds<Volatile.Read(ref budgetMs))return false;
+        if(Stopwatch.GetElapsedTime(current.Start).TotalMilliseconds<current.Limit)return false;
         if(!current.Deferred){current.Deferred=true;Interlocked.Increment(ref deferred);}
         return true;
     }

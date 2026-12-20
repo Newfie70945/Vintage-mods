@@ -11,7 +11,7 @@ namespace NewfiesOptimizer;
 // Each module owns only its own prefix. No foreign patches or server files are modified.
 public sealed class EngineOptimizations : IDisposable
 {
-    public const string HarmonyId = "newfies.serveroptimizer.engine.1.1.13";
+    public const string HarmonyId = "newfies.serveroptimizer.engine.1.1.15";
     // RuntimeProfiler.HarmonyId refers to this. It lives here because module test projects compile this file without the profiler.
     internal const string ProfilerHarmonyId = "newfies.serveroptimizer.profiling.0.9.0";
     private readonly ICoreServerAPI api;
@@ -80,6 +80,13 @@ public sealed class EngineOptimizations : IDisposable
             ()=>CraftingCandidateOptimizations.Dependencies,AccessTools.Method(typeof(CraftingCandidateOptimizations),nameof(CraftingCandidateOptimizations.Prefix)),CraftingCandidateOptimizations.Configure)
             {Transpiler=AccessTools.Method(typeof(CraftingCandidateOptimizations),nameof(CraftingCandidateOptimizations.Transpiler)),Finalizer=AccessTools.Method(typeof(CraftingCandidateOptimizations),nameof(CraftingCandidateOptimizations.Finalizer))});
         BlockSimulationBudget.Configure(false);BlockSimulationBudget.SetBudget(options.BlockSimulationBudgetMs);
+        double tickMs=0;
+        if(options.BlockSimulationAdaptiveBudget)
+        {
+            try { tickMs=api.Server.Config.TickTime; }
+            catch { /* Without a known cadence, keep the fixed budget. */ }
+        }
+        BlockSimulationBudget.SetAdaptive(options.BlockSimulationAdaptiveBudget,options.BlockSimulationAdaptiveMaximumMs,tickMs);
         entries.Add(new("blockSimulationBudget",options.BlockSimulationBudget,()=>BlockSimulationBudget.Target,()=>BlockSimulationBudget.Dependencies,AccessTools.Method(typeof(BlockSimulationBudget),nameof(BlockSimulationBudget.Prefix)),BlockSimulationBudget.Configure){Transpiler=AccessTools.Method(typeof(BlockSimulationBudget),nameof(BlockSimulationBudget.Transpiler)),Finalizer=AccessTools.Method(typeof(BlockSimulationBudget),nameof(BlockSimulationBudget.Finalizer))});
         BarrelCountOptimizations.Configure(false);
         entries.Add(new("barrelMatchCountGuard",options.BarrelMatchCountGuard,()=>BarrelCountOptimizations.Target,()=>BarrelCountOptimizations.Dependencies,AccessTools.Method(typeof(BarrelCountOptimizations),nameof(BarrelCountOptimizations.Prefix)),BarrelCountOptimizations.Configure){Finalizer=AccessTools.Method(typeof(BarrelCountOptimizations),nameof(BarrelCountOptimizations.Finalizer))});

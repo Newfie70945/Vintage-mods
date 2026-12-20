@@ -595,6 +595,14 @@ public sealed partial class InvestigatorDialog : GuiDialog
         if (response.RequestId < lastResponseId) return;
         lastResponseId = response.RequestId;
 
+        bool unchanged = webView == "webpanel" && response.Success &&
+            webEnabled == response.Enabled && webRunning == response.Running &&
+            webBindAddress == response.BindAddress && webPort == response.Port &&
+            webLocalUrl == response.LocalUrl && webPublicUrl == (response.PublicUrl ?? "") &&
+            webAdminUsername == response.AdminUsername && webPasswordConfigured == response.PasswordConfigured &&
+            webActiveSessions == response.ActiveSessions && webSessionTimeoutMinutes == response.SessionTimeoutMinutes &&
+            webSecureCookies == response.SecureCookies && webLocalAnonymousMode == response.LocalAnonymousMode &&
+            webLastError == (response.LastError ?? "");
         webEnabled = response.Enabled;
         webRunning = response.Running;
         webBindAddress = string.IsNullOrWhiteSpace(response.BindAddress)
@@ -615,22 +623,21 @@ public sealed partial class InvestigatorDialog : GuiDialog
             : 60;
         webSecureCookies = response.SecureCookies;
         webLocalAnonymousMode = response.LocalAnonymousMode;
-        webLastError = response.LastError ?? "";
+        webLastError = !response.Success || response.Message?.StartsWith("Change failed:", StringComparison.Ordinal) == true
+            ? response.Message ?? "Web settings unavailable." : response.LastError ?? "";
 
         if (response.WebMapSettings != null)
             CopyWebMapSettings(response.WebMapSettings);
         else if (webView == "webmap" && !response.Success)
             webMapLastError = response.Message ?? "Web Map is unavailable.";
 
-        if (section != "webserver") return;
+        if (section != "webserver" || (unchanged && webLastError.Length == 0)) return;
 
         pageHeaderText = webView == "webmap"
             ? (response.Success ? Escape(response.Message) : SuiteLocalization.Get("gui.runtime.webmapconfig"))
             : SuiteLocalization.Get("gui.runtime.webpanelconfig");
 
-        ComposeDialog();
-        ApplyWebControlValues();
-        ApplyWebMapControlValues();
+        QueueSettingsRefresh();
     }
 
     public void Show(DiscordIntegrationGuiResponse response)
@@ -762,8 +769,7 @@ public sealed partial class InvestigatorDialog : GuiDialog
         if (loginView == "status")
             SetGenericResults(response.Success ? response.Lines : new List<string> { response.Message });
 
-        ComposeDialog();
-        ApplyLoginProtectionControlValues();
+        QueueSettingsRefresh();
     }
 
     public void Show(ProfilerResponse response)
@@ -871,12 +877,35 @@ public sealed partial class InvestigatorDialog : GuiDialog
         ComposeDialog();
     }
 
+    private bool settingsRefreshQueued;
+
+    // Do not dispose the active composer from inside its own button callback.
+    // A fast server reply can share the same rebuild as the tab selection.
+    private void QueueSettingsRefresh()
+    {
+        if (settingsRefreshQueued || disposed || !IsOpened()) return;
+        settingsRefreshQueued = true;
+        capi.Event.EnqueueMainThreadTask(() =>
+        {
+            settingsRefreshQueued = false;
+            if (disposed || !IsOpened() || section is not ("webserver" or "loginprotection")) return;
+            try { ComposeDialog(); }
+            catch (Exception ex)
+            {
+                capi.Logger.Error("[Suite] Could not render {0} settings: {1}", section, ex);
+                section = view = "home";
+                TryClose();
+                capi.ShowChatMessage("Suite settings could not be displayed. See client-main.log for details.");
+            }
+        }, "suite-settings-refresh");
+    }
+
     private void ComposeDialog()
     {
-        RefreshAdminPlayerChoices();
         // Late replies can still update the saved view state after closing, but
         // must not rebuild and retain textures for an invisible dialog.
         if (disposed || !IsOpened()) return;
+        if (section == "admincommands") RefreshAdminPlayerChoices();
         RememberWorkspaceNavigation();
         ClearComposers();
 
@@ -5462,19 +5491,19 @@ public sealed partial class InvestigatorDialog : GuiDialog
         if (webView == "discord")
         {
             pageHeaderText = "Discord Integration";
-            ComposeDialog();
+            QueueSettingsRefresh();
             RequestDiscordIntegration("get");
         }
         else if (webView == "webmap")
         {
             pageHeaderText = SuiteLocalization.Get("gui.runtime.webmapconfig");
-            ComposeDialog();
+            QueueSettingsRefresh();
             RequestWebDashboard("map");
         }
         else
         {
             pageHeaderText = SuiteLocalization.Get("gui.runtime.webpanelconfig");
-            ComposeDialog();
+            QueueSettingsRefresh();
             RequestWebDashboard("status");
         }
 
@@ -5754,7 +5783,7 @@ public sealed partial class InvestigatorDialog : GuiDialog
         {
             pageHeaderText = SuiteLocalization.Get("gui.runtime.loginsettings");
             resultText = SuiteLocalization.Get("gui.runtime.loadinglogin");
-            ComposeDialog();
+            QueueSettingsRefresh();
             RequestLoginProtection("settings");
         }
         else
@@ -5762,7 +5791,7 @@ public sealed partial class InvestigatorDialog : GuiDialog
             pageHeaderText = SuiteLocalization.Get("gui.runtime.loginstatus");
             resultText = SuiteLocalization.Get("gui.loadingloginstatus");
             SetGenericResults(new List<string> { SuiteLocalization.Get("gui.loadingloginstatus") });
-            ComposeDialog();
+            QueueSettingsRefresh();
             RequestLoginProtection("status");
         }
 

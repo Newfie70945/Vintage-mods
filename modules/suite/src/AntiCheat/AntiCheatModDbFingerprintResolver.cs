@@ -298,19 +298,10 @@ public static class AntiCheatModDbFingerprintResolver
         string packageSha = Sha256(bytes);
         using var memory = new MemoryStream(bytes, writable: false);
         using var archive = new ZipArchive(memory, ZipArchiveMode.Read, leaveOpen: false);
-        var modInfoEntry = archive.Entries.FirstOrDefault(e => string.Equals(NormalizeEntryPath(e.FullName), "modinfo.json", StringComparison.OrdinalIgnoreCase));
+        var modInfoEntry = archive.Entries.SingleOrDefault(e => string.Equals(NormalizeEntryPath(e.FullName), "modinfo.json", StringComparison.OrdinalIgnoreCase));
         if (modInfoEntry == null) throw new InvalidDataException("Package does not contain a root modinfo.json.");
 
-        string reportedModId = "", packageVersion = "";
-        using (var info = modInfoEntry.Open())
-        using (var doc = JsonDocument.Parse(info))
-        {
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                reportedModId = GetString(doc.RootElement, "modid").Trim();
-                packageVersion = GetString(doc.RootElement, "version").Trim();
-            }
-        }
+        var (reportedModId, packageVersion, _) = ModPackageIdentity.Read(modInfoEntry);
         if (!string.Equals(reportedModId, requestedModId, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"Package identity mismatch: requested '{requestedModId}', package declares '{reportedModId}'.");
 

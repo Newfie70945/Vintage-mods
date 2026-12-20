@@ -1248,5 +1248,6 @@ public sealed class AntiCheatBlacklistProfileWebSnapshot
 
 public sealed class AntiCheatFullConfigSaveRequest
 {
+    public string Revision { get; set; } = "";
     public string Json { get; set; } = "";
 }
