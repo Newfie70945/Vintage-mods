@@ -36,6 +36,11 @@ public sealed class SuiteFeatureCommands
             "list | <feature> on|off | all on|off",
             OnCommand,
             "controlserver");
+        if (!activeFeatures.WebDashboard)
+        {
+            api.RegisterCommand("serverutils", "Show why the web dashboard is unavailable", "/serverutils web status",
+                (player, group, args) => Reply(player, group, "WebDashboard is disabled. Use /nsefeatures webdashboard on and restart the server."), "controlserver");
+        }
 #pragma warning restore CS0618
     }
 

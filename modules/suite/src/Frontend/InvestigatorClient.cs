@@ -241,27 +241,46 @@ public sealed class InvestigatorClient : IDisposable
         return true;
     }
 
-    private void SendQuery(InvestigatorQueryRequest request) => channel?.SendPacket(request);
-    private void SendStatus(InvestigatorStatusRequest request) => channel?.SendPacket(request);
-    private void SendBlockLoggerSettings(BlockLoggerSettingsRequest request) => channel?.SendPacket(request);
-    private void SendAnimalLimiter(AnimalLimiterRequest request) => channel?.SendPacket(request);
-    private void SendProfiler(ProfilerRequest request) => channel?.SendPacket(request);
-    private void SendLoginProtection(LoginProtectionRequest request) => channel?.SendPacket(request);
-    private void SendWebDashboard(WebDashboardRequest request) => channel?.SendPacket(request);
-    private void SendAntiCheat(AntiCheatGuiRequest request) => channel?.SendPacket(request);
-    private void SendAdminCommand(AdminCommandGuiRequest request) => channel?.SendPacket(request);
-    private void SendDiscordIntegration(DiscordIntegrationGuiRequest request) => channel?.SendPacket(request);
+    private void SendQuery(InvestigatorQueryRequest request) => SendAdminPacket(request);
+    private void SendStatus(InvestigatorStatusRequest request) => SendAdminPacket(request);
+    private void SendBlockLoggerSettings(BlockLoggerSettingsRequest request) => SendAdminPacket(request);
+    private void SendAnimalLimiter(AnimalLimiterRequest request) => SendAdminPacket(request);
+    private void SendProfiler(ProfilerRequest request) => SendAdminPacket(request);
+    private void SendLoginProtection(LoginProtectionRequest request) => SendAdminPacket(request);
+    private void SendWebDashboard(WebDashboardRequest request) => SendAdminPacket(request);
+    private void SendAntiCheat(AntiCheatGuiRequest request) => SendAdminPacket(request);
+    private void SendAdminCommand(AdminCommandGuiRequest request) => SendAdminPacket(request);
+    private void SendDiscordIntegration(DiscordIntegrationGuiRequest request) => SendAdminPacket(request);
+
+    private long nextChannelWarning;
+    private void SendAdminPacket<T>(T request)
+    {
+        var current = channel;
+        string reason = "channel disconnected";
+        try
+        {
+            if (current?.Connected == true)
+            {
+                current.SendPacket(request);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            // The connection can drop after Connected is read. Never replay admin actions.
+            reason = ex.GetType().Name;
+        }
+
+        long now = Environment.TickCount64;
+        if (now < nextChannelWarning) return;
+        nextChannelWarning = now + 5000;
+        api.Logger.Warning("[ServerEssentials] Admin request {0} failed ({1}). Check server startup and IngameAdminGui.", typeof(T).Name, reason);
+        api.ShowChatMessage("[Server Essentials] Admin request failed. Check /nsefeatures list and the server Suite version, then reconnect.");
+    }
 
     private void SendMapTeleport(int x, int z)
     {
-        if (channel == null)
-        {
-            api.ShowChatMessage("[Server Essentials] The admin network channel is not ready. Reconnect and try the map teleport again.");
-            api.Logger.Warning("[ServerEssentials/AdminMapTeleport] Admin channel was null while sending map teleport to {0},{1}.", x, z);
-            return;
-        }
-
-        channel.SendPacket(new AdminCommandGuiRequest
+        SendAdminPacket(new AdminCommandGuiRequest
         {
             RequestId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Operation = "map-teleport",

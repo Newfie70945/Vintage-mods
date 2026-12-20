@@ -1,5 +1,11 @@
 # Current release changes
 
+## Server Essentials Suite 1.2.58 and Server Optimizer 1.1.15
+
+- Guard admin GUI requests against disconnected channels, including Integrations and map teleport. Failed actions are never replayed automatically.
+- Explain disabled WebDashboard commands and include listener errors in status. See [recovery instructions](docs/INTEGRATIONS-RECOVERY.md).
+- Optimizer recognizes the new Suite assembly for OreShield compatibility.
+
 ## Server Essentials Suite 1.2.57 and Server Optimizer 1.1.14
 
 - Full anti-cheat configuration saves now require the revision from GET. Stale writes return HTTP 409 and keep the editor draft.

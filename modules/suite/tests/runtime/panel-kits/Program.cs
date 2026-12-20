@@ -76,6 +76,25 @@ Console.WriteLine("PASS generated ID, trailing comma and rejection of conflictin
 // Use the actual Suite HTTP parser, router, password hashing and cookie handling.
 // Run queued game-thread callbacks inline against a temporary in-memory configuration.
 const BindingFlags hidden=BindingFlags.NonPublic|BindingFlags.Instance;
+var clientType=mod.GetType("BlockLogger.Frontend.InvestigatorClient",true)!;
+var clientApi=DispatchProxy.Create(clientType.GetConstructors().Single().GetParameters()[0].ParameterType,typeof(Stub));
+var investigator=Activator.CreateInstance(clientType,[clientApi])!;
+var channelField=clientType.GetField("channel",hidden)!;
+var channel=(Stub)DispatchProxy.Create(channelField.FieldType,typeof(Stub));
+var send=clientType.GetMethod("SendWebDashboard",hidden)!;
+var packet=Activator.CreateInstance(send.GetParameters()[0].ParameterType)!;
+send.Invoke(investigator,[packet]);
+channelField.SetValue(investigator,channel);
+send.Invoke(investigator,[packet]);
+Check(channel.Sends==0,"disconnected network send");
+channel.Connected=true;
+channel.Drop=true;
+send.Invoke(investigator,[packet]);
+Check(channel.Sends==1,"no retry after dropped packet");
+channel.Drop=false;
+send.Invoke(investigator,[packet]);
+Check(channel.Sends==2,"reconnected channel");
+Console.WriteLine("PASS Integrations missing and disconnected channel, mid-send disconnect and recovery");
 var web=mod.GetType("BlockLogger.WebDashboard.WebDashboardService",true)!;
 var parameters=web.GetConstructors().Single().GetParameters();
 var stub=DispatchProxy.Create(parameters[0].ParameterType,typeof(Stub));
@@ -142,6 +161,11 @@ try
 {
     Lifecycle("RestartListener");
     Check(!dashboard.IsRunning,"occupied port must fail");
+    var handler=web.GetMethod("HandleCommand",hidden)!;
+    var command=Activator.CreateInstance(handler.GetParameters()[2].ParameterType,["web status"]);
+    handler.Invoke(service,[null,0,command]);
+    Check(((Stub)stub).Reply.Contains("Last error: "+dashboard.LastError),"web status must include listener error");
+    Console.WriteLine("PASS web status reports port collision");
     collision.Stop();
     Lifecycle("CheckListenerHealth");
     Check(dashboard.IsRunning,"health check must recover after port release");
@@ -158,9 +182,15 @@ finally { Lifecycle("StopListener"); }
 
 public class Stub:DispatchProxy
 {
+    public bool Connected,Drop;
+    public int Sends;
+    public string Reply="";
     protected override object? Invoke(MethodInfo? method,object?[]? values)
     {
-        if(method!.Name=="EnqueueMainThreadTask") ((Action)values![0]!)();
+        if(method!.Name=="get_Connected")return Connected;
+        if(method.Name=="SendMessage")Reply=(string)values![2]!;
+        if(method.Name=="SendPacket"){Sends++;if(Drop)throw new Exception("not connected");}
+        if(method.Name=="EnqueueMainThreadTask") ((Action)values![0]!)();
         return method.Name is "get_Logger" or "get_Event" ? Create(method.ReturnType,typeof(Stub)) : null;
     }
 }

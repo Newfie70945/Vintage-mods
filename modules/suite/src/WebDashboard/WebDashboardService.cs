@@ -11414,7 +11414,8 @@ public sealed partial class WebDashboardService : IDisposable
         switch (op)
         {
             case "status":
-                message = string.Join(" | ", GetGuiStatusLines().Take(10));
+                message = string.Join(" | ", GetGuiStatusLines().Take(5));
+                if (!IsRunning && !string.IsNullOrWhiteSpace(LastError)) message += " | Last error: " + LastError;
                 break;
 
             case "on":

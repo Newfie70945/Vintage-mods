@@ -5,7 +5,7 @@
       "id": "suite",
       "path": "modules/suite",
       "assembly": "NewfiesServerEssentialsSuite",
-      "version": "1.2.57",
+      "version": "1.2.58",
       "origin": "restored author source"
     },
     {
@@ -46,7 +46,7 @@
   ],
   "optimizer": {
     "path": "modules/optimizer",
-    "version": "1.1.14",
+    "version": "1.1.15",
     "status": "guarded API patches with profiling; experimental"
   }
 }
