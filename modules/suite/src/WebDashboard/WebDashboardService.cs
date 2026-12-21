@@ -11500,6 +11500,11 @@ public sealed partial class WebDashboardService : IDisposable
 
     private void SendCommand(IServerPlayer player, int groupId, string message, bool success)
     {
+        if (player == null)
+        {
+            api.Logger.Notification("[WebDashboard] {0}", message);
+            return;
+        }
         api.SendMessage(
             player,
             groupId,

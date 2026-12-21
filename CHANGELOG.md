@@ -2,6 +2,8 @@
 
 ## Server Essentials Suite 1.2.58 and Server Optimizer 1.1.15
 
+- Private recovery build for schema 63 anti-cheat files. Read known settings without rewriting the original. Unknown protection settings may be inactive. Test privately.
+- Route console web command replies to the server log. Include startup stage, GUI registration and listener status in /nsefeatures list.
 - Guard admin GUI requests against disconnected channels, including Integrations and map teleport. Failed actions are never replayed automatically.
 - Explain disabled WebDashboard commands and include listener errors in status. See [recovery instructions](docs/INTEGRATIONS-RECOVERY.md).
 - Optimizer recognizes the new Suite assembly for OreShield compatibility.

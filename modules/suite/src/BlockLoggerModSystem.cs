@@ -67,7 +67,20 @@ public sealed class BlockLoggerModSystem : ModSystem
         LoadConfig();
         features = SuiteFeatureConfig.Load(api);
         var activeFeatures = features.Clone();
-        new SuiteFeatureCommands(api, features, activeFeatures).Register();
+        var guiState = activeFeatures.IngameAdminGui ? "not registered" : "disabled";
+        var commands = new SuiteFeatureCommands(api, features, activeFeatures);
+        commands.StartupReport = () =>
+        {
+            var web = module?.WebDashboard;
+            var state = !activeFeatures.WebDashboard ? "feature disabled" :
+                web == null ? "not initialized" :
+                web.IsRunning ? $"listening on {web.Config.BindAddress}:{web.Config.Port}" :
+                !web.Config.Enabled ? "disabled in NewfiesWebServer.json" :
+                "stopped. " + web.LastError;
+            return $"Build {SuiteRelease.BuildId} | Module startup: {module?.StartupStage ?? "constructing"} | Admin GUI: {guiState} | WebDashboard: {state}" +
+                (module?.AntiCheat?.RecoveryReadOnly == true ? " | Anti-cheat schema 63 read-only, only schema 62 settings active" : "");
+        };
+        commands.Register();
 
         foreach (var loadedMod in api.ModLoader.Mods)
         {
@@ -94,7 +107,12 @@ public sealed class BlockLoggerModSystem : ModSystem
         }
 
         module = new BlockLoggerModule(api, config, activeFeatures, features, ReloadConfig, blockRepair);
-        module.Start();
+        try { module.Start(); }
+        catch (Exception ex)
+        {
+            api.Logger.Error("[ServerEssentials] Startup failed during {0} ({1}). Check the following exception.", module.StartupStage, ex.GetType().Name);
+            throw;
+        }
 
         motdStatusListener = OnMotdStatusRequest;
         api.Event.RegisterEventBusListener(motdStatusListener, filterByEventName: MotdStatusEvent);
@@ -103,6 +121,7 @@ public sealed class BlockLoggerModSystem : ModSystem
         {
             var investigator = new InvestigatorServerBridge(api, module);
             investigator.Register();
+            guiState = "registered";
         }
         else
         {

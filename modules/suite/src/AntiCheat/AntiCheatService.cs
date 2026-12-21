@@ -43,6 +43,8 @@ public sealed class AntiCheatService : IDisposable
     private readonly AntiCheatSessionManager sessions = new();
     private readonly AntiCheatIncidentCorrelator incidentCorrelator = new();
     private AntiCheatConfig config = new();
+    internal bool RecoveryReadOnly { get; private set; }
+    private const string RecoveryWarning = "NewfiesAntiCheat.json schema 63 is read-only in this recovery build. Only settings understood by schema 62 are active. Review protection before allowing players.";
     private AntiCheatEvaluator evaluator;
     private IServerNetworkChannel? channel;
     private PacketGuardService? packetGuard;
@@ -962,6 +964,13 @@ public sealed class AntiCheatService : IDisposable
             newConfig = true;
         }
         config = loaded;
+        RecoveryReadOnly = config.SchemaVersion == 63 && AntiCheatConfig.CurrentSchemaVersion == 62;
+        if (RecoveryReadOnly)
+        {
+            config.Clamp();
+            api.Logger.Warning("[ServerEssentials/AntiCheat] {0}", RecoveryWarning);
+            return;
+        }
 
         if (newConfig)
         {
@@ -2402,6 +2411,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveEvidenceCollectionSettings(AntiCheatEvidenceSettingsSaveRequest request)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Evidence collection settings are required.");
         bool oldEnabled = config.SuspectPackageCollectionEnabled;
         int oldMax = config.SuspectPackageCollectionMaxMb;
@@ -4736,6 +4746,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveModuleSettings(bool enabled)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (enabled)
         {
             var companion = GetServerCompanionStatus();
@@ -4835,6 +4846,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveFullConfigJson(string json)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (string.IsNullOrWhiteSpace(json)) return (false, "Configuration JSON is required.");
         AntiCheatConfig? candidate;
         try
@@ -4890,6 +4902,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveOreShieldSettings(AntiCheatOreShieldSaveRequest request)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Ore Shield settings are required.");
 
         bool oldEnabled = config.OreShieldEnabled;
@@ -4974,6 +4987,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveClientScanSettings(AntiCheatClientScanSettingsSaveRequest request)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Client scan settings are required.");
 
         var previous = new AntiCheatClientScanSettingsSaveRequest
@@ -5048,6 +5062,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveGuiSettings(AntiCheatGuiSettingsSaveRequest request)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Anti-Cheat settings are required.");
 
         // The general Shift+L Settings page owns only client-integrity/scanner settings.
@@ -5106,6 +5121,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveGuiPacketProtectionSettings(AntiCheatPacketProtectionGuiSaveRequest request)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Packet protection settings are required.");
 
         // Shift+L now exposes the complete operator-facing PacketGuard configuration.
@@ -5207,6 +5223,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SavePacketGuardSettings(AntiCheatPacketGuardSaveRequest request)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "PacketGuard settings are required.");
         if(request.WeaponMinimumIntervalMs!=null&&(request.WeaponMinimumIntervalMs.Count>128||request.WeaponMinimumIntervalMs.Any(x=>string.IsNullOrWhiteSpace(x.Key)||x.Key.Length>160||x.Value<50||x.Value>5000)||request.WeaponMinimumIntervalMs.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=request.WeaponMinimumIntervalMs.Count))return(false,"Weapon overrides need at most 128 distinct exact codes and intervals of 50–5000ms.");
         if(request.MiningReviewOnlyTools!=null&&(request.MiningReviewOnlyTools.Count>128||request.MiningReviewOnlyTools.Any(x=>string.IsNullOrWhiteSpace(x)||x.Length>160)))return(false,"Mining exemptions need at most 128 exact tool codes.");
@@ -5524,6 +5541,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) UpdateForbiddenMod(string action, string modId, string sourcePlayer = "")
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         string normalized = NormalizeModId(modId);
         if (normalized.Length == 0)
             return (false, "A valid mod ID is required. Use letters, numbers, dash, underscore, or period only.");
@@ -5579,6 +5597,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message, string ProfileId) UpdateBlacklistProfile(string action, string profileId, string name)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning, "");
         action = (action ?? "").Trim().ToLowerInvariant();
         profileId = (profileId ?? "").Trim();
         name = (name ?? "").Trim();
@@ -5706,6 +5725,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) ApplyResolvedForbiddenFingerprint(AntiCheatModDbFingerprintResolution resolution)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (resolution == null || !resolution.Success)
             return (false, resolution?.Message ?? "The Mod DB fingerprint resolution failed.");
 
@@ -5783,6 +5803,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) UpdateManualForbiddenFingerprint(AntiCheatManualFingerprintSaveRequest request)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         request ??= new AntiCheatManualFingerprintSaveRequest();
         string normalized = NormalizeModId(request.ModId);
         if (normalized.Length == 0)
@@ -5907,6 +5928,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) UpdateFingerprintReleaseDepth(int releaseDepth)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         int next = Math.Clamp(releaseDepth, 1, AntiCheatModDbFingerprintResolver.MaxReleaseFingerprints);
         int previous = config.FingerprintReleaseDepth;
         config.FingerprintReleaseDepth = next;
@@ -5920,6 +5942,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) UpdateClientIntegrityPolicy(string action, string hash = "", bool? requireApproved = null)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         action = (action ?? "").Trim().ToLowerInvariant();
         string normalizedHash = NormalizeSha256(hash);
         bool oldRequire = config.RequireApprovedClientBuild;
@@ -5963,6 +5986,7 @@ public sealed class AntiCheatService : IDisposable
 
     private bool TrySaveConfig(out string error)
     {
+        if (RecoveryReadOnly) { error = RecoveryWarning; return false; }
         error = "";
         try
         {
@@ -6021,6 +6045,7 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveConsequenceRules(IReadOnlyList<AntiCheatConsequenceRule>? rules, bool applyCurrent)
     {
+        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (rules == null) return (false, "Consequence rules are required.");
         if (rules.Count > 64) return (false, "A maximum of 64 anti-cheat consequence rules is supported.");
 

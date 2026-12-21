@@ -133,6 +133,32 @@ Check(login.Contains("csrfToken")&&session.Contains("\"authenticated\":true"),"l
 var acField=module.GetType().GetField("antiCheatService",hidden)!;
 var acService=RuntimeHelpers.GetUninitializedObject(acField.FieldType);
 var configField=acField.FieldType.GetField("config",hidden)!;
+var recovery=RuntimeHelpers.GetUninitializedObject(acField.FieldType);
+acField.FieldType.GetField("api",hidden)!.SetValue(recovery,stub);
+var temp=Directory.CreateTempSubdirectory("suite-schema-");
+try
+{
+    ((Stub)stub).ConfigRoot=temp.FullName;
+    var folder=Directory.CreateDirectory(Path.Combine(temp.FullName,"NewfiesServerEssentialsSuite"));
+    var file=Path.Combine(folder.FullName,"NewfiesAntiCheat.json");
+    var load=acField.FieldType.GetMethod("LoadConfig",hidden)!;
+    string raw="""{"SchemaVersion":63,"Enabled":true,"ClientHelloGraceSeconds":137,"UnknownOption":{"flag":true}}""";
+    File.WriteAllText(file,raw);
+    load.Invoke(recovery,null);
+    dynamic activeConfig=configField.GetValue(recovery)!;
+    Check(activeConfig.Enabled && activeConfig.ClientHelloGraceSeconds==137,"schema 63 known settings");
+    dynamic result63=acField.FieldType.GetMethod("SaveModuleSettings")!.Invoke(recovery,[false])!;
+    Check(!result63.Item1 && activeConfig.Enabled && File.ReadAllText(file)==raw,"schema 63 must stay read-only");
+    foreach(var fixture in new[]{raw.Replace(":63",":64"),raw.Replace(":137",":{}")})
+    {
+        File.WriteAllText(file,fixture);
+        bool blocked=false;
+        try{load.Invoke(recovery,null);}catch(TargetInvocationException){blocked=true;}
+        Check(blocked && File.ReadAllText(file)==fixture,"unsupported schema or bad setting must not be overwritten");
+    }
+    Console.WriteLine("PASS schema 63 known settings, rejected writes, intact original and unsupported schema guard");
+}
+finally { ((Stub)stub).ConfigRoot=null; temp.Delete(true); }
 configField.SetValue(acService,Activator.CreateInstance(configField.FieldType));
 acField.SetValue(module,acService);
 const string fullRoute="/api/anticheat/full-config";
@@ -164,11 +190,15 @@ try
     var handler=web.GetMethod("HandleCommand",hidden)!;
     var command=Activator.CreateInstance(handler.GetParameters()[2].ParameterType,["web status"]);
     handler.Invoke(service,[null,0,command]);
-    Check(((Stub)stub).Reply.Contains("Last error: "+dashboard.LastError),"web status must include listener error");
+    Check(Stub.ConsoleMessages.Any(text=>text.Contains("Last error: "+(string)dashboard.LastError)),"console status must include listener error");
+    Check(((Stub)stub).Reply=="","console must not send to a null player");
     Console.WriteLine("PASS web status reports port collision");
     collision.Stop();
     Lifecycle("CheckListenerHealth");
     Check(dashboard.IsRunning,"health check must recover after port release");
+    handler.Invoke(service,[null,0,Activator.CreateInstance(handler.GetParameters()[2].ParameterType,["web status"])]);
+    Check(Stub.ConsoleMessages.Any(text=>text.Contains("Running: True") && text.Contains("Port: "+port)),"console running status");
+    Console.WriteLine("PASS console replies for stopped and recovered listener");
     using var other=new TcpListener(IPAddress.Loopback,0);
     other.Start();
     string failure=dashboard.SetPort(((IPEndPoint)other.LocalEndpoint).Port);
@@ -182,12 +212,17 @@ finally { Lifecycle("StopListener"); }
 
 public class Stub:DispatchProxy
 {
+    public static readonly List<string> ConsoleMessages=new();
+    public string? ConfigRoot;
     public bool Connected,Drop;
     public int Sends;
     public string Reply="";
     protected override object? Invoke(MethodInfo? method,object?[]? values)
     {
-        if(method!.Name=="get_Connected")return Connected;
+        if(method!.Name=="GetOrCreateDataPath" && ConfigRoot!=null)return ConfigRoot;
+        if(method.Name=="get_Connected")return Connected;
+        if(method.Name=="Notification" && values is [string template, object[] fields])
+            ConsoleMessages.Add(string.Format(template,fields));
         if(method.Name=="SendMessage")Reply=(string)values![2]!;
         if(method.Name=="SendPacket"){Sends++;if(Drop)throw new Exception("not connected");}
         if(method.Name=="EnqueueMainThreadTask") ((Action)values![0]!)();

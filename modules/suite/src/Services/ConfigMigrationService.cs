@@ -103,6 +103,10 @@ public static class ConfigMigrationService
                 plan.CurrentVersion, "", false, false);
         }
 
+        // Only the known recovery pair is readable. Other future schemas remain blocked.
+        if (fileName == "NewfiesAntiCheat.json" && plan.CurrentVersion == 62 && sourceVersion == 63)
+            return new MigrationProbe(true, true, fileName, subsystem, source, 63, 62, "", false, true);
+
         if (sourceVersion > plan.CurrentVersion)
         {
             string message =

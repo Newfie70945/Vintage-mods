@@ -27,6 +27,8 @@ public sealed class SuiteFeatureCommands
         this.activeFeatures = activeFeatures;
     }
 
+    internal Func<string>? StartupReport { get; set; }
+
     public void Register()
     {
 #pragma warning disable CS0618
@@ -93,6 +95,7 @@ public sealed class SuiteFeatureCommands
         Reply(player, groupId, "NEXT BOOT ON: " + (enabled.Length == 0 ? "none" : enabled));
         Reply(player, groupId, "NEXT BOOT OFF: " + (disabled.Length == 0 ? "none" : disabled));
         Reply(player, groupId, "PENDING: " + (pending.Count == 0 ? "none" : string.Join(", ", pending)));
+        if (StartupReport != null) Reply(player, groupId, StartupReport());
         Reply(player, groupId, "Features: " + string.Join(", ", entries.Select(x => x.Name)));
     }
 

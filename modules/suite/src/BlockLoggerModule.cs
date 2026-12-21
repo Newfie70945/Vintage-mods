@@ -107,6 +107,8 @@ public sealed class BlockLoggerModule : IDisposable
 
     public string StorageStartupError {get;private set;}="";
 
+    internal string StartupStage { get; private set; } = "initializing";
+
     public void Start()
     {
         if (started) return;
@@ -116,11 +118,13 @@ public sealed class BlockLoggerModule : IDisposable
         // Vintage Story player/account name used by permissions, moderation or logs.
         blockRepair ??= new WorldRepair.BlockIdRepairService(api);
         blockRepair.ConfigureHistoryDatabase(Path.Combine(SuiteDataPaths.GetWorldRoot(api), "blocklogger.db"));
+        StartupStage = "SupporterNicknameService";
         supporterNicknameService = new SupporterNicknameService(api);
         supporterNicknameService.Start();
 
         // Always provide the tiny read-only backend used by the separate client companion.
         // This does not require or load the full suite on connecting clients.
+        StartupStage = "PublicPlayerListServer";
         publicPlayerListServer = new PublicPlayerListServer(
             api,
             () => adminService,
@@ -130,6 +134,7 @@ public sealed class BlockLoggerModule : IDisposable
 
         if (features.WebMap)
         {
+            StartupStage = "WebMapDirtyChunkJournal";
             webMapDirtyJournal = new WebMapDirtyChunkJournal(api);
         }
 
@@ -137,6 +142,7 @@ public sealed class BlockLoggerModule : IDisposable
         {
             try
             {
+                StartupStage = "LogStorageService";
                 storage = new LogStorageService(
                     api,
                     config.MaxQueuedEvents,
@@ -156,6 +162,7 @@ public sealed class BlockLoggerModule : IDisposable
             if (storage != null)
             {
 
+                StartupStage = "LogQueryService";
                 queries = new LogQueryService(storage);
                 var snapshots = new ContainerSnapshotQueryService(storage);
                 var time = new IngameTimeFormatter(api);
@@ -173,8 +180,11 @@ public sealed class BlockLoggerModule : IDisposable
                     };
                 }
 
+                StartupStage = "BlockHooks";
                 blockHooks = new BlockHooks(api, config, storage, time);
+                StartupStage = "ContainerHooks";
                 containerHooks = new ContainerHooks(api, config, storage, storage, time);
+                StartupStage = "EntityHooks";
                 entityHooks = new EntityHooks(api, config, storage, time);
 
                 blockHooks.Register();
@@ -182,6 +192,7 @@ public sealed class BlockLoggerModule : IDisposable
                 entityHooks.Register();
 
                 new BlockLoggerCommands(api, () => config, reloadConfig, storage, queries, snapshots).Register();
+                StartupStage = "PlayerRollbackCommands";
                 rollbackCommands = new PlayerRollbackCommands(api, storage, terrainDirtyMarker);
                 rollbackCommands.Register();
                 pruneListenerId = api.Event.RegisterGameTickListener(_ => QueueRetention(), 3_600_000);
@@ -199,30 +210,35 @@ public sealed class BlockLoggerModule : IDisposable
 
         if (features.PerformanceDiagnostics)
         {
+            StartupStage = "ServerHealthService";
             serverHealth = new ServerHealthService(api, () => storage);
             serverHealth.Start(config.ProfilerEnabled);
         }
 
         if (features.PlayerAnalytics)
         {
+            StartupStage = "PlayerCountAnalyticsService";
             playerAnalytics = new PlayerCountAnalyticsService(api);
             playerAnalytics.Start();
         }
 
         if (features.Reports)
         {
+            StartupStage = "ReportsService";
             reportsService = new ReportsService(api);
             reportsService.Start();
         }
 
         if (features.Announcements)
         {
+            StartupStage = "AnnouncementService";
             announcementService = new AnnouncementService(api);
             announcementService.Start();
         }
 
         if (features.WebConsole && features.WebDashboard)
         {
+            StartupStage = "WebConsoleService";
             webConsoleService = new WebConsoleService(api,player=>supporterNicknameService?.ResolveDisplayName(player.PlayerUID,player.PlayerName)??player.PlayerName);
             webConsoleService.Start();
         }
@@ -233,6 +249,7 @@ public sealed class BlockLoggerModule : IDisposable
 
         if (features.ModUpdateChecker && features.WebDashboard)
         {
+            StartupStage = "ModUpdateCheckerService";
             modUpdateChecker = new ModUpdateCheckerService(api, WebDashboardService.TargetGameVersion);
             modUpdateChecker.Start();
         }
@@ -243,6 +260,7 @@ public sealed class BlockLoggerModule : IDisposable
 
         if (features.PlayerCommands)
         {
+            StartupStage = "PlayerCommandsService";
             playerCommandsService = new PlayerCommandsService(api, () => adminService);
             playerCommandsService.Start();
         }
@@ -255,12 +273,14 @@ public sealed class BlockLoggerModule : IDisposable
         // on/off setting, matching Th3Essentials' shutdown-system model. Keep the service
         // available even when administration is master-disabled so scheduled restarts can
         // still operate and /restarttime remains usable.
+        StartupStage = "AutomatedRestartService";
         automatedRestartService = new AutomatedRestartService(api);
         automatedRestartService.Start();
 
         // Chat display is always available. Fresh configs bold names by default while role
         // prefixes and timestamps remain off. Supporter nicknames affect only this Suite-owned
         // presentation layer; authoritative account names remain unchanged everywhere else.
+        StartupStage = "ChatDisplayService";
         chatDisplayService = new ChatDisplayService(
             api,
             role => publicPlayerListServer?.ResolveConfiguredRoleNameColor(role) ?? string.Empty,
@@ -271,17 +291,20 @@ public sealed class BlockLoggerModule : IDisposable
 
         // Lightweight privilege-gated supporter perk. Rendering is handled by the optional
         // universal Player List companion, so the Suite itself remains server-only.
+        StartupStage = "SupporterLampService";
         supporterLampService = new SupporterLampService(api);
         supporterLampService.Start();
 
         if (features.Administration)
         {
+            StartupStage = "AdminService";
             adminService = new AdminService(api, () => serverHealth, () => queries, reportsService, playerCommandsService, () => automatedRestartService);
             adminService.Start();
         }
 
         if (features.AntiCheat)
         {
+            StartupStage = "AntiCheatService";
             antiCheatService = new AntiCheatService(api, () => adminService);
             antiCheatService.Start();
         }
@@ -294,17 +317,20 @@ public sealed class BlockLoggerModule : IDisposable
 
         // Patch Studio is server-owned and persists independently from the WebPanel. Enabled
         // declarative patches are restored at startup; the WebPanel is only their control surface.
+        StartupStage = "CustomPatchService";
         customPatchService = new CustomPatchService(api);
         customPatchService.Start();
 
         if (features.WebDashboard)
         {
+            StartupStage = "WebDashboardService";
             webDashboard = new WebDashboardService(api, this);
             webDashboard.Start();
         }
 
         if (features.WebMap)
         {
+            StartupStage = "WebMapBridgeService";
             webMapService = new WebMapBridgeService(
                 api,
                 () => queries,
@@ -316,6 +342,7 @@ public sealed class BlockLoggerModule : IDisposable
             webMapService.Start();
             new WebMapCommands(api, webMapService).Register();
         }
+        StartupStage = "complete";
     }
 
     public void ApplyRuntimeSettings()
