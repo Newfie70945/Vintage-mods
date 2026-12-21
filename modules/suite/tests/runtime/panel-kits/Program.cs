@@ -176,6 +176,33 @@ Console.WriteLine("PASS real loopback dashboard, anonymous check, password login
 
 // Start the real accept loop with a transient port collision, then recover.
 dynamic dashboard=service;
+dashboard.Config.Enabled=false;
+var passwordCommand=web.GetMethod("HandleCommand",hidden)!;
+void PasswordCommand(string value)=>passwordCommand.Invoke(service,[null,0,Activator.CreateInstance(passwordCommand.GetParameters()[2].ParameterType,["web password "+value])]);
+var pwRoot=Directory.CreateTempSubdirectory("suite-password-");
+((Stub)stub).ConfigRoot=pwRoot.FullName;
+PasswordCommand("short");
+Check(Stub.ConsoleMessages.Last().Contains("at least 10"),"short password feedback");
+PasswordCommand("new-test-password");
+Check(Stub.ConsoleMessages.Last().Contains("password updated"),"console password feedback");
+Check((await Request(new(HttpMethod.Get,"/api/session"))).Contains("\"authenticated\":false"),"session invalidated");
+async Task LoginWith(string password){
+ var response=await Request(new(HttpMethod.Post,"/api/login"){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{username="admin",password}),Encoding.UTF8,"application/json")});
+ Check(response.Contains("csrfToken"),"login with updated owner password");
+}
+await LoginWith("new-test-password");
+try{
+    var mock=(Stub)stub;
+    mock.ConfigRoot=pwRoot.FullName;
+    File.WriteAllText(Path.Combine(pwRoot.FullName,"NewfiesServerEssentialsSuite","NewfiesWebServer.json"),System.Text.Json.JsonSerializer.Serialize((object)dashboard.Config));
+    mock.Settings=dashboard.Config;
+    dashboard.Config.Password="test passphrase with spaces";
+    web.GetMethod("LoadConfig",hidden)!.Invoke(service,null);
+    Check(dashboard.Config.Password=="" && mock.Stored,"one-time password cleared and stored");
+    await LoginWith("test passphrase with spaces");
+}finally{((Stub)stub).ConfigRoot=null;pwRoot.Delete(true);}
+Console.WriteLine("PASS console password rejection, owner reset, session invalidation and one-time file password");
+
 using var collision=new TcpListener(IPAddress.Loopback,0);
 collision.Start();
 int port=((IPEndPoint)collision.LocalEndpoint).Port;
@@ -213,6 +240,8 @@ finally { Lifecycle("StopListener"); }
 public class Stub:DispatchProxy
 {
     public static readonly List<string> ConsoleMessages=new();
+    public object? Settings;
+    public bool Stored;
     public string? ConfigRoot;
     public bool Connected,Drop;
     public int Sends;
@@ -220,6 +249,8 @@ public class Stub:DispatchProxy
     protected override object? Invoke(MethodInfo? method,object?[]? values)
     {
         if(method!.Name=="GetOrCreateDataPath" && ConfigRoot!=null)return ConfigRoot;
+        if(method.Name=="LoadModConfig" && Settings!=null)return Settings;
+        if(method.Name=="StoreModConfig" && Settings!=null)Stored=ReferenceEquals(values![0],Settings);
         if(method.Name=="get_Connected")return Connected;
         if(method.Name=="Notification" && values is [string template, object[] fields])
             ConsoleMessages.Add(string.Format(template,fields));
