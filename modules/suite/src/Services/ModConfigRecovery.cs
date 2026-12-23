@@ -14,20 +14,13 @@ public static class ModConfigRecovery
         where T : class
     {
         var migration = ConfigMigrationService.Prepare(api, filename, subsystem);
-        if (migration.FutureSchema)
+        // Never run the corrupt-file/default regeneration path for an existing
+        // modern anti-cheat file. A failed import must leave the original intact.
+        if (typeof(T) == typeof(BlockLogger.AntiCheat.AntiCheatConfig) &&
+            migration.FileExists && migration.SourceVersion >= 62)
         {
-            // Never move, regenerate or write a newer file on a compatibility read error.
-            if (typeof(T) != typeof(BlockLogger.AntiCheat.AntiCheatConfig) || migration.SourceVersion != 63)
-                throw new ConfigMigrationException(filename, "Unsupported configuration schema.");
-            var bytes = File.ReadAllBytes(migration.SourcePath);
-            using var reader = new StreamReader(new MemoryStream(bytes));
-            var settings = Newtonsoft.Json.JsonConvert.DeserializeObject<BlockLogger.AntiCheat.AntiCheatConfig>(
-                reader.ReadToEnd(), new Newtonsoft.Json.JsonSerializerSettings
-                { TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None });
-            if (settings?.SchemaVersion != 63)
-                throw new ConfigMigrationException(filename, "Configuration changed while reading schema 63.");
-            settings.Clamp();
-            settings.PolicyStore = new BlockLogger.AntiCheat.Schema63PolicyStore(migration.SourcePath, bytes, settings);
+            var settings = BlockLogger.AntiCheat.AntiCheatSettingsStore.Load(migration);
+            ConfigMigrationService.ApplyIfNeeded(api, settings, migration);
             return (T)(object)settings;
         }
 

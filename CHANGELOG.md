@@ -1,5 +1,10 @@
 # Current release changes
 
+## Server Essentials Suite 1.2.60 and Server Optimizer 1.1.17
+
+- Migrate active anti-cheat settings from schema 62 or 63 to 64 with a verified backup. Restore editing of supported settings, including client scan limits and the full configuration editor. Preserve unknown fields and reject unsafe replacements.
+- Pair Optimizer with the new Suite assembly. See [upgrade and rollback instructions](docs/SETTINGS-MIGRATION.md).
+
 ## Server Essentials Suite 1.2.59 and Server Optimizer 1.1.16
 
 - Restore schema 63 mod ID, fingerprint, profile and consequence saves with backup and conflict checks. Other anti-cheat configuration remains protected. See [installation and limitations](docs/SCHEMA63-POLICY.md).

@@ -143,12 +143,57 @@ try
     var file=Path.Combine(folder.FullName,"NewfiesAntiCheat.json");
     var load=acField.FieldType.GetMethod("LoadConfig",hidden)!;
     string raw="""{"SchemaVersion":63,"Enabled":true,"ClientHelloGraceSeconds":137,"ForbiddenModIds":["existingmod"],"UnknownOption":{"flag":true,"number":18446744073709551615}}""";
+    var backups=Path.Combine(folder.FullName,"backups");
     File.WriteAllText(file,raw);
+    File.WriteAllText(backups,"simulate an unavailable backup directory");
+    bool backupBlocked=false;
+    try{load.Invoke(recovery,null);}
+    catch(TargetInvocationException e) when(e.InnerException?.GetType().Name=="ConfigMigrationException"){backupBlocked=true;}
+    Check(backupBlocked && File.ReadAllText(file)==raw,"failed backup must leave source unchanged");
+    File.Delete(backups);
+    Console.WriteLine("PASS failed backup aborts migration without modifying source");
+    foreach(int version in new[]{62,63})
+    {
+        var input=raw.Replace(":63",":"+version);
+        File.WriteAllText(file,input);
+        load.Invoke(recovery,null);
+        var backup=Directory.GetFiles(backups,$"NewfiesAntiCheat.pre-migration-v{version}-to-v64-*.json").Single();
+        Check(File.ReadAllText(backup)==input,"exact pre-migration backup");
+        var migrated=File.ReadAllText(file);
+        using var migratedDoc=System.Text.Json.JsonDocument.Parse(migrated);
+        Check(migratedDoc.RootElement.GetProperty("SchemaVersion").GetInt32()==64,"schema upgraded");
+        load.Invoke(recovery,null);
+        Check(File.ReadAllText(file)==migrated && Directory.GetFiles(backups).Length==version-61,"idempotent restart");
+    }
+    Console.WriteLine("PASS schemas 62 and 63 migrated to 64 with exact backups and no second migration");
     load.Invoke(recovery,null);
     dynamic activeConfig=configField.GetValue(recovery)!;
     Check(activeConfig.Enabled && activeConfig.ClientHelloGraceSeconds==137,"schema 63 known settings");
-    dynamic result63=acField.FieldType.GetMethod("SaveModuleSettings")!.Invoke(recovery,[false])!;
-    Check(!result63.Item1 && activeConfig.Enabled && File.ReadAllText(file)==raw,"schema 63 full settings must stay read-only");
+    Check(activeConfig.ForbiddenModIds.Count==1,"explicit blacklist must not inherit defaults");
+    var saveClient=acField.FieldType.GetMethod("SaveClientScanSettings")!;
+    dynamic requestSettings=Activator.CreateInstance(saveClient.GetParameters()[0].ParameterType)!;
+    requestSettings.ClientHelloGraceSeconds=151;
+    requestSettings.ClientModDbVerificationEnabled=activeConfig.ClientModDbVerificationEnabled;
+    requestSettings.StrictClientModDbEnforcementEnabled=activeConfig.StrictClientModDbEnforcementEnabled;
+    dynamic update=saveClient.Invoke(recovery,[(object)requestSettings])!;
+    Check(update.Item1,"client settings save");
+    load.Invoke(recovery,null);
+    Check(((dynamic)configField.GetValue(recovery)!).ClientHelloGraceSeconds==151,"client settings persist");
+    Console.WriteLine("PASS migrated client scan settings writable and persistent");
+    dynamic migratedService=recovery;
+    var fullDraft=System.Text.Json.Nodes.JsonNode.Parse((string)migratedService.GetFullConfigJson())!.AsObject();
+    fullDraft["ClientHelloGraceSeconds"]=163;
+    fullDraft["Enabled"]=false;
+    fullDraft["SchemaVersion"]=5;
+    fullDraft["StartupCoreAssemblyInspectionEnabled"]=false;
+    fullDraft["CanonicalServerModIntegrityEnabled"]=false;
+    fullDraft["OreShieldEnabled"]=false;
+    var fullResult=migratedService.SaveFullConfigJson(fullDraft.ToJsonString());
+    Check(fullResult.Item1,"advanced editor save");
+    load.Invoke(recovery,null);
+    Check(migratedService.Config.Enabled && migratedService.Config.SchemaVersion==64 && migratedService.Config.ClientHelloGraceSeconds==163,
+        "advanced settings persist, lifecycle and schema fields stay protected");
+    Console.WriteLine("PASS advanced settings save, reload and protected lifecycle fields");
     acField.SetValue(module,recovery);
     using var tokenDoc=System.Text.Json.JsonDocument.Parse(login);
     async Task Edit(string action,string id,HttpStatusCode status=HttpStatusCode.OK)
@@ -160,10 +205,10 @@ try
         await Request(request,status);
     }
     await Edit("add","testmod");
-    Check(File.ReadAllText(Path.Combine(folder.FullName,"backups","NewfiesAntiCheat.before-blacklist-v63.json"))==raw,"exact backup");
+
     using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
     var root=saved.RootElement;
-    Check(root.GetProperty("SchemaVersion").GetInt32()==63 && root.GetProperty("UnknownOption").GetProperty("number").GetUInt64()==ulong.MaxValue,"unknown data preserved");
+    Check(root.GetProperty("SchemaVersion").GetInt32()==64 && root.GetProperty("UnknownOption").GetProperty("number").GetUInt64()==ulong.MaxValue,"unknown data preserved");
     load.Invoke(recovery,null);
     dynamic reloaded=configField.GetValue(recovery)!;
     Check(reloaded.ForbiddenModIds.Contains("testmod") && reloaded.ForbiddenModIds.Contains("existingmod"),"blacklist persisted");
@@ -185,18 +230,19 @@ try
     var nested=raw[..^1]+""","ForbiddenFingerprints":[{"ModId":"existingmod","UnknownSchema63":true}]}""";
     File.WriteAllText(file,nested);
     load.Invoke(recovery,null);
+    var nested64=File.ReadAllText(file);
     Check(!editor.UpdateForbiddenMod("remove","existingmod","").Item1,"unknown nested property must block destructive edits");
-    Check(File.ReadAllText(file)==nested && editor.Config.ForbiddenModIds.Contains("existingmod"),"nested rollback");
+    Check(File.ReadAllText(file)==nested64 && editor.Config.ForbiddenModIds.Contains("existingmod"),"nested rollback");
     Check(editor.UpdateForbiddenMod("add","unrelatedmod","").Item1 && File.ReadAllText(file).Contains("UnknownSchema63"),"unrelated edit preserved unknown fingerprint");
     Console.WriteLine("PASS unfamiliar nested fingerprint preserved and destructive edit refused");
-    foreach(var fixture in new[]{raw.Replace(":63",":64"),raw.Replace(":137",":{}")})
+    foreach(var fixture in new[]{raw.Replace(":63",":65"),raw.Replace(":137",":{}")})
     {
         File.WriteAllText(file,fixture);
         bool blocked=false;
         try{load.Invoke(recovery,null);}catch(TargetInvocationException){blocked=true;}
         Check(blocked && File.ReadAllText(file)==fixture,"unsupported schema or bad setting must not be overwritten");
     }
-    Console.WriteLine("PASS schema 63 known settings, rejected writes, intact original and unsupported schema guard");
+    Console.WriteLine("PASS malformed settings and future schema left intact");
 }
 finally { ((Stub)stub).ConfigRoot=null; temp.Delete(true); }
 configField.SetValue(acService,Activator.CreateInstance(configField.FieldType));

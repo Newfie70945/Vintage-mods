@@ -25,6 +25,7 @@ public static class KnownPatchCompatibility
     private const string Suite158 = "9af498361eea6033fc6c2bbb4a5eb0f39282eb7f0b0c312269dbd0f3a50a1db5";
     private const string Suite158Console = "83e37461861c4c53b69431e4644d90141ec42834ab02a46c05da4c125daafe2e";
     private const string Suite159 = "0080167c47f35b798b661cb17cad1a76e0cc2ab9c07839183b7f7fa29a7a7574";
+    private const string Suite160 = "d8cf978e4d9e6a88591f654f17bc2e471e05df66a69911ddc33bd1a509eaede7";
     private const string Suite156Recovery = "59221fa86860df79a07e4515c68c0d98a94d15334d270d6db5b46f71bc39d94b";
     private const string Suite156PanelKits = "5ad5fa61b0e3086fffb44c148091b320acde06d7d70d324a02468695c7599fe4";
     private static readonly string[] Arl = [
@@ -60,7 +61,7 @@ public static class KnownPatchCompatibility
             if (method.DeclaringType?.FullName != handlerType || method.Name != handler) return false;
             string hash = identities.GetValue(method.Module.Assembly, Identify).Hash;
             return expectedHash != null ? (hash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase) ||
-                (expectedHash == Suite && (hash.Equals(Suite154, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite155, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156Admin, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156PerformancePreview, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite157, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite159, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite158Console, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite158, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156Recovery, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156PanelKits, StringComparison.OrdinalIgnoreCase)))) :
+                (expectedHash == Suite && (hash.Equals(Suite154, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite155, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156Admin, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156PerformancePreview, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite157, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite160, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite159, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite158Console, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite158, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156Recovery, StringComparison.OrdinalIgnoreCase) || hash.Equals(Suite156PanelKits, StringComparison.OrdinalIgnoreCase)))) :
                 Arl.Contains(hash, StringComparer.OrdinalIgnoreCase);
         }
         catch { return false; } // Unverifiable/unknown handlers retain the normal conflict gate.

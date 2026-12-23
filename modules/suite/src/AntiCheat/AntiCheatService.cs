@@ -43,8 +43,6 @@ public sealed class AntiCheatService : IDisposable
     private readonly AntiCheatSessionManager sessions = new();
     private readonly AntiCheatIncidentCorrelator incidentCorrelator = new();
     private AntiCheatConfig config = new();
-    internal bool RecoveryReadOnly { get; private set; }
-    private const string RecoveryWarning = "Schema 63 compatibility mode. Only blacklist, fingerprint and consequence edits are supported. Unknown settings are inactive.";
     private AntiCheatEvaluator evaluator;
     private IServerNetworkChannel? channel;
     private PacketGuardService? packetGuard;
@@ -964,12 +962,7 @@ public sealed class AntiCheatService : IDisposable
             newConfig = true;
         }
         config = loaded;
-        RecoveryReadOnly = config.PolicyStore != null;
-        if (RecoveryReadOnly)
-        {
-            api.Logger.Warning("[ServerEssentials/AntiCheat] {0}", RecoveryWarning);
-            return;
-        }
+        if (config.SettingsStore != null) return; // Already validated and migrated.
 
         if (newConfig)
         {
@@ -2410,7 +2403,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveEvidenceCollectionSettings(AntiCheatEvidenceSettingsSaveRequest request)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Evidence collection settings are required.");
         bool oldEnabled = config.SuspectPackageCollectionEnabled;
         int oldMax = config.SuspectPackageCollectionMaxMb;
@@ -4745,7 +4737,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveModuleSettings(bool enabled)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (enabled)
         {
             var companion = GetServerCompanionStatus();
@@ -4845,7 +4836,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveFullConfigJson(string json)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (string.IsNullOrWhiteSpace(json)) return (false, "Configuration JSON is required.");
         AntiCheatConfig? candidate;
         try
@@ -4901,7 +4891,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveOreShieldSettings(AntiCheatOreShieldSaveRequest request)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Ore Shield settings are required.");
 
         bool oldEnabled = config.OreShieldEnabled;
@@ -4986,7 +4975,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveClientScanSettings(AntiCheatClientScanSettingsSaveRequest request)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Client scan settings are required.");
 
         var previous = new AntiCheatClientScanSettingsSaveRequest
@@ -5061,7 +5049,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveGuiSettings(AntiCheatGuiSettingsSaveRequest request)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Anti-Cheat settings are required.");
 
         // The general Shift+L Settings page owns only client-integrity/scanner settings.
@@ -5120,7 +5107,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SaveGuiPacketProtectionSettings(AntiCheatPacketProtectionGuiSaveRequest request)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "Packet protection settings are required.");
 
         // Shift+L now exposes the complete operator-facing PacketGuard configuration.
@@ -5222,7 +5208,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) SavePacketGuardSettings(AntiCheatPacketGuardSaveRequest request)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         if (request == null) return (false, "PacketGuard settings are required.");
         if(request.WeaponMinimumIntervalMs!=null&&(request.WeaponMinimumIntervalMs.Count>128||request.WeaponMinimumIntervalMs.Any(x=>string.IsNullOrWhiteSpace(x.Key)||x.Key.Length>160||x.Value<50||x.Value>5000)||request.WeaponMinimumIntervalMs.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=request.WeaponMinimumIntervalMs.Count))return(false,"Weapon overrides need at most 128 distinct exact codes and intervals of 50–5000ms.");
         if(request.MiningReviewOnlyTools!=null&&(request.MiningReviewOnlyTools.Count>128||request.MiningReviewOnlyTools.Any(x=>string.IsNullOrWhiteSpace(x)||x.Length>160)))return(false,"Mining exemptions need at most 128 exact tool codes.");
@@ -5556,7 +5541,7 @@ public sealed class AntiCheatService : IDisposable
             var oldFingerprints = config.ForbiddenFingerprints.Where(x => string.Equals(x.ModId, normalized, StringComparison.OrdinalIgnoreCase)).ToList();
             if (!already) config.ForbiddenModIds.Add(normalized);
             CaptureForbiddenFingerprint(normalized, sourcePlayer);
-            if (!TrySavePolicy(out string saveError))
+            if (!TrySaveConfig(out string saveError))
             {
                 if (!already) config.ForbiddenModIds.RemoveAll(x => string.Equals(x?.Trim(), normalized, StringComparison.OrdinalIgnoreCase));
                 config.ForbiddenFingerprints.RemoveAll(x => string.Equals(x.ModId, normalized, StringComparison.OrdinalIgnoreCase));
@@ -5579,7 +5564,7 @@ public sealed class AntiCheatService : IDisposable
             config.ForbiddenModIds.RemoveAll(x => string.Equals(x?.Trim(), normalized, StringComparison.OrdinalIgnoreCase));
             var removedFingerprints = config.ForbiddenFingerprints.Where(x => string.Equals(x.ModId, normalized, StringComparison.OrdinalIgnoreCase)).ToList();
             config.ForbiddenFingerprints.RemoveAll(x => string.Equals(x.ModId, normalized, StringComparison.OrdinalIgnoreCase));
-            if (!TrySavePolicy(out string saveError))
+            if (!TrySaveConfig(out string saveError))
             {
                 config.ForbiddenModIds.AddRange(removed);
                 config.ForbiddenFingerprints.AddRange(removedFingerprints);
@@ -5620,7 +5605,7 @@ public sealed class AntiCheatService : IDisposable
             config.ForbiddenFingerprints = CloneForbiddenFingerprints(baseline.Fingerprints);
             config.ActiveBlacklistProfileId = AntiCheatDefaultBlacklistProfileData.ProfileId;
             config.Clamp();
-            if (!TrySavePolicy(out string saveError)) return Rollback(saveError);
+            if (!TrySaveConfig(out string saveError)) return Rollback(saveError);
             ReevaluateCurrentSessions();
             return (true, $"Loaded Newfie's exact supplied unfair-mod baseline ({config.ForbiddenModIds.Count} mod IDs, {config.ForbiddenFingerprints.Count} fingerprint sets). All supplied hashes and release signatures were restored into the active editable blacklist.", config.ActiveBlacklistProfileId);
         }
@@ -5633,7 +5618,7 @@ public sealed class AntiCheatService : IDisposable
             config.ForbiddenFingerprints = CloneForbiddenFingerprints(profile.Fingerprints ?? new());
             config.ActiveBlacklistProfileId = profile.Id;
             config.Clamp();
-            if (!TrySavePolicy(out string saveError)) return Rollback(saveError);
+            if (!TrySaveConfig(out string saveError)) return Rollback(saveError);
             ReevaluateCurrentSessions();
             return (true, $"Loaded blacklist profile '{profile.Name}' with {config.ForbiddenModIds.Count} mod IDs and {config.ForbiddenFingerprints.Count} fingerprint sets. The active list is editable; changes are not written back to the saved profile until you save it.", profile.Id);
         }
@@ -5665,7 +5650,7 @@ public sealed class AntiCheatService : IDisposable
             if (profile.CreatedUtc <= 0) profile.CreatedUtc = now;
             config.ActiveBlacklistProfileId = profile.Id;
             config.Clamp();
-            if (!TrySavePolicy(out string saveError)) return Rollback(saveError);
+            if (!TrySaveConfig(out string saveError)) return Rollback(saveError);
             return (true, $"Saved the current editable blacklist as profile '{profile.Name}' ({profile.ModIds.Count} mod IDs, {profile.Fingerprints.Count} fingerprint sets).", profile.Id);
         }
 
@@ -5677,7 +5662,7 @@ public sealed class AntiCheatService : IDisposable
             if (string.Equals(config.ActiveBlacklistProfileId, profile.Id, StringComparison.OrdinalIgnoreCase))
                 config.ActiveBlacklistProfileId = "";
             config.Clamp();
-            if (!TrySavePolicy(out string saveError)) return Rollback(saveError);
+            if (!TrySaveConfig(out string saveError)) return Rollback(saveError);
             return (true, $"Deleted blacklist profile '{profile.Name}'. The current active blacklist was left unchanged.", "");
         }
 
@@ -5797,7 +5782,7 @@ public sealed class AntiCheatService : IDisposable
 
         config.ForbiddenFingerprints.RemoveAll(x => string.Equals(x.ModId, normalized, StringComparison.OrdinalIgnoreCase));
         config.ForbiddenFingerprints.Add(merged);
-        if (!TrySavePolicy(out string saveError))
+        if (!TrySaveConfig(out string saveError))
         {
             config.ForbiddenFingerprints.RemoveAll(x => string.Equals(x.ModId, normalized, StringComparison.OrdinalIgnoreCase));
             config.ForbiddenFingerprints.AddRange(oldFingerprints);
@@ -5916,7 +5901,7 @@ public sealed class AntiCheatService : IDisposable
         else fp.Source = "";
         fp.ResolvedUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        if (!TrySavePolicy(out string saveError))
+        if (!TrySaveConfig(out string saveError))
         {
             config.ForbiddenFingerprints.RemoveAll(x => string.Equals(x.ModId, normalized, StringComparison.OrdinalIgnoreCase));
             config.ForbiddenFingerprints.AddRange(oldFingerprints);
@@ -5938,7 +5923,7 @@ public sealed class AntiCheatService : IDisposable
         int next = Math.Clamp(releaseDepth, 1, AntiCheatModDbFingerprintResolver.MaxReleaseFingerprints);
         int previous = config.FingerprintReleaseDepth;
         config.FingerprintReleaseDepth = next;
-        if (!TrySavePolicy(out string error))
+        if (!TrySaveConfig(out string error))
         {
             config.FingerprintReleaseDepth = previous;
             return (false, error);
@@ -5948,7 +5933,6 @@ public sealed class AntiCheatService : IDisposable
 
     public (bool Success, string Message) UpdateClientIntegrityPolicy(string action, string hash = "", bool? requireApproved = null)
     {
-        if (RecoveryReadOnly) return (false, RecoveryWarning);
         action = (action ?? "").Trim().ToLowerInvariant();
         string normalizedHash = NormalizeSha256(hash);
         bool oldRequire = config.RequireApprovedClientBuild;
@@ -5990,27 +5974,8 @@ public sealed class AntiCheatService : IDisposable
         return v.Length == 64 && v.All(Uri.IsHexDigit) ? v : "";
     }
 
-    private bool TrySavePolicy(out string error)
-    {
-        if (!RecoveryReadOnly) return TrySaveConfig(out error);
-        try
-        {
-            config.PolicyStore!.Save(config);
-            error = "";
-            return true;
-        }
-        catch (Exception ex)
-        {
-            api.Logger.Warning("[ServerEssentials/AntiCheat] Policy edit blocked: {0}", ex.Message);
-            error = ex is IOException ? "Check file permissions or external edits. Restart if the file changed."
-                : "Cannot safely update this schema 63 section. Check server logs. Original file retained.";
-            return false;
-        }
-    }
-
     private bool TrySaveConfig(out string error)
     {
-        if (RecoveryReadOnly) { error = RecoveryWarning; return false; }
         error = "";
         try
         {
@@ -6025,7 +5990,8 @@ public sealed class AntiCheatService : IDisposable
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            BlockLogger.Services.SuiteConfigStorage.Store(api, config, ConfigFile);
+            if (config.SettingsStore is { } store) store.Save(config);
+            else BlockLogger.Services.SuiteConfigStorage.Store(api, config, ConfigFile);
             return true;
         }
         catch (Exception ex)
@@ -6082,7 +6048,7 @@ public sealed class AntiCheatService : IDisposable
         var oldRules = config.ConsequenceRules;
         config.ConsequenceRules = candidate;
         config.Clamp();
-        if (!TrySavePolicy(out string error))
+        if (!TrySaveConfig(out string error))
         {
             config.ConsequenceRules = oldRules;
             return (false, error);

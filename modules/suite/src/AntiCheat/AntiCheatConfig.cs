@@ -100,8 +100,8 @@ public sealed class AntiCheatBlacklistProfile
 
 public sealed class AntiCheatConfig
 {
-    internal Schema63PolicyStore? PolicyStore { get; set; }
-    public const int CurrentSchemaVersion = 62;
+    internal AntiCheatSettingsStore? SettingsStore { get; set; }
+    public const int CurrentSchemaVersion = 64;
     public static readonly string[] DefaultForbiddenModIds =
     {
         "prosping",

@@ -103,10 +103,6 @@ public static class ConfigMigrationService
                 plan.CurrentVersion, "", false, false);
         }
 
-        // Only the known recovery pair is readable. Other future schemas remain blocked.
-        if (fileName == "NewfiesAntiCheat.json" && plan.CurrentVersion == 62 && sourceVersion == 63)
-            return new MigrationProbe(true, true, fileName, subsystem, source, 63, 62, "", false, true);
-
         if (sourceVersion > plan.CurrentVersion)
         {
             string message =
@@ -176,7 +172,10 @@ public static class ConfigMigrationService
             // leave the server repeatedly re-running the same migration on every restart.
             try
             {
-                BlockLogger.Services.SuiteConfigStorage.Store(api, config, probe.FileName);
+                if (config is AntiCheatConfig { SettingsStore: { } store } antiCheat)
+                    store.Save(antiCheat);
+                else
+                    BlockLogger.Services.SuiteConfigStorage.Store(api, config, probe.FileName);
             }
             catch (Exception ex)
             {
@@ -510,6 +509,7 @@ public static class ConfigMigrationService
                 $"{stem}.pre-migration-v{sourceVersion}-to-v{targetVersion}-{stamp}{extension}");
 
             File.Copy(source, backup, overwrite: false);
+            File.SetLastWriteTimeUtc(backup, DateTime.UtcNow);
             TrimOldBackups(directory, stem, extension);
             return backup;
         }
