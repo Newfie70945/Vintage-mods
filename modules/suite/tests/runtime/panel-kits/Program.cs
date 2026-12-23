@@ -133,7 +133,7 @@ Check(login.Contains("csrfToken")&&session.Contains("\"authenticated\":true"),"l
 var acField=module.GetType().GetField("antiCheatService",hidden)!;
 var acService=RuntimeHelpers.GetUninitializedObject(acField.FieldType);
 var configField=acField.FieldType.GetField("config",hidden)!;
-var recovery=RuntimeHelpers.GetUninitializedObject(acField.FieldType);
+var recovery=Activator.CreateInstance(acField.FieldType,[stub,null])!;
 acField.FieldType.GetField("api",hidden)!.SetValue(recovery,stub);
 var temp=Directory.CreateTempSubdirectory("suite-schema-");
 try
@@ -142,13 +142,53 @@ try
     var folder=Directory.CreateDirectory(Path.Combine(temp.FullName,"NewfiesServerEssentialsSuite"));
     var file=Path.Combine(folder.FullName,"NewfiesAntiCheat.json");
     var load=acField.FieldType.GetMethod("LoadConfig",hidden)!;
-    string raw="""{"SchemaVersion":63,"Enabled":true,"ClientHelloGraceSeconds":137,"UnknownOption":{"flag":true}}""";
+    string raw="""{"SchemaVersion":63,"Enabled":true,"ClientHelloGraceSeconds":137,"ForbiddenModIds":["existingmod"],"UnknownOption":{"flag":true,"number":18446744073709551615}}""";
     File.WriteAllText(file,raw);
     load.Invoke(recovery,null);
     dynamic activeConfig=configField.GetValue(recovery)!;
     Check(activeConfig.Enabled && activeConfig.ClientHelloGraceSeconds==137,"schema 63 known settings");
     dynamic result63=acField.FieldType.GetMethod("SaveModuleSettings")!.Invoke(recovery,[false])!;
-    Check(!result63.Item1 && activeConfig.Enabled && File.ReadAllText(file)==raw,"schema 63 must stay read-only");
+    Check(!result63.Item1 && activeConfig.Enabled && File.ReadAllText(file)==raw,"schema 63 full settings must stay read-only");
+    acField.SetValue(module,recovery);
+    using var tokenDoc=System.Text.Json.JsonDocument.Parse(login);
+    async Task Edit(string action,string id,HttpStatusCode status=HttpStatusCode.OK)
+    {
+        await Task.Delay(1100); // Respect the real moderation endpoint cooldown.
+        var request=new HttpRequestMessage(HttpMethod.Post,"/api/anticheat/blacklist"){
+            Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{action,modId=id}),Encoding.UTF8,"application/json")};
+        request.Headers.Add("X-CSRF-Token",tokenDoc.RootElement.GetProperty("csrfToken").GetString());
+        await Request(request,status);
+    }
+    await Edit("add","testmod");
+    Check(File.ReadAllText(Path.Combine(folder.FullName,"backups","NewfiesAntiCheat.before-blacklist-v63.json"))==raw,"exact backup");
+    using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+    var root=saved.RootElement;
+    Check(root.GetProperty("SchemaVersion").GetInt32()==63 && root.GetProperty("UnknownOption").GetProperty("number").GetUInt64()==ulong.MaxValue,"unknown data preserved");
+    load.Invoke(recovery,null);
+    dynamic reloaded=configField.GetValue(recovery)!;
+    Check(reloaded.ForbiddenModIds.Contains("testmod") && reloaded.ForbiddenModIds.Contains("existingmod"),"blacklist persisted");
+    await Edit("remove","testmod");
+    Check(!File.ReadAllText(file).Contains("testmod"),"remove persisted");
+    await Edit("add","game",HttpStatusCode.BadRequest);
+    dynamic editor=recovery;
+    var profile=editor.UpdateBlacklistProfile("save-as","","Test profile");
+    Check(profile.Item1,"save profile");
+    Check(editor.UpdateBlacklistProfile("load",profile.Item3,"").Item1,"load profile");
+    Check(editor.UpdateBlacklistProfile("delete",profile.Item3,"").Item1,"delete profile");
+    Check(editor.UpdateFingerprintReleaseDepth(2).Item1,"fingerprint depth");
+    Check(editor.SaveConsequenceRules(reloaded.ConsequenceRules,false).Item1,"policy save");
+    var external=File.ReadAllText(file)+" ";
+    File.WriteAllText(file,external);
+    await Edit("add","concurrentmod",HttpStatusCode.BadRequest);
+    Check(!reloaded.ForbiddenModIds.Contains("concurrentmod") && File.ReadAllText(file)==external,"concurrent edit preserved");
+    Console.WriteLine("PASS authenticated blacklist add, reload, remove, core protection, backup, unknown settings and conflict rollback");
+    var nested=raw[..^1]+""","ForbiddenFingerprints":[{"ModId":"existingmod","UnknownSchema63":true}]}""";
+    File.WriteAllText(file,nested);
+    load.Invoke(recovery,null);
+    Check(!editor.UpdateForbiddenMod("remove","existingmod","").Item1,"unknown nested property must block destructive edits");
+    Check(File.ReadAllText(file)==nested && editor.Config.ForbiddenModIds.Contains("existingmod"),"nested rollback");
+    Check(editor.UpdateForbiddenMod("add","unrelatedmod","").Item1 && File.ReadAllText(file).Contains("UnknownSchema63"),"unrelated edit preserved unknown fingerprint");
+    Console.WriteLine("PASS unfamiliar nested fingerprint preserved and destructive edit refused");
     foreach(var fixture in new[]{raw.Replace(":63",":64"),raw.Replace(":137",":{}")})
     {
         File.WriteAllText(file,fixture);

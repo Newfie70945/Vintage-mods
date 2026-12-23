@@ -19,11 +19,15 @@ public static class ModConfigRecovery
             // Never move, regenerate or write a newer file on a compatibility read error.
             if (typeof(T) != typeof(BlockLogger.AntiCheat.AntiCheatConfig) || migration.SourceVersion != 63)
                 throw new ConfigMigrationException(filename, "Unsupported configuration schema.");
+            var bytes = File.ReadAllBytes(migration.SourcePath);
+            using var reader = new StreamReader(new MemoryStream(bytes));
             var settings = Newtonsoft.Json.JsonConvert.DeserializeObject<BlockLogger.AntiCheat.AntiCheatConfig>(
-                File.ReadAllText(migration.SourcePath), new Newtonsoft.Json.JsonSerializerSettings
+                reader.ReadToEnd(), new Newtonsoft.Json.JsonSerializerSettings
                 { TypeNameHandling = Newtonsoft.Json.TypeNameHandling.None });
             if (settings?.SchemaVersion != 63)
                 throw new ConfigMigrationException(filename, "Configuration changed while reading schema 63.");
+            settings.Clamp();
+            settings.PolicyStore = new BlockLogger.AntiCheat.Schema63PolicyStore(migration.SourcePath, bytes, settings);
             return (T)(object)settings;
         }
 

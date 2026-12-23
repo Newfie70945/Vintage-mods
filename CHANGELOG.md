@@ -1,5 +1,10 @@
 # Current release changes
 
+## Server Essentials Suite 1.2.59 and Server Optimizer 1.1.16
+
+- Restore schema 63 mod ID, fingerprint, profile and consequence saves with backup and conflict checks. Other anti-cheat configuration remains protected. See [installation and limitations](docs/SCHEMA63-POLICY.md).
+- Update Optimizer compatibility for the new Suite assembly.
+
 ## Server Essentials Suite 1.2.58 and Server Optimizer 1.1.15
 
 - Private recovery build for schema 63 anti-cheat files. Read known settings without rewriting the original. Unknown protection settings may be inactive. Test privately.

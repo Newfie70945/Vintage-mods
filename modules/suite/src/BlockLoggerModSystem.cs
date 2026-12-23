@@ -78,7 +78,7 @@ public sealed class BlockLoggerModSystem : ModSystem
                 !web.Config.Enabled ? "disabled in NewfiesWebServer.json" :
                 "stopped. " + web.LastError;
             return $"Build {SuiteRelease.BuildId} | Module startup: {module?.StartupStage ?? "constructing"} | Admin GUI: {guiState} | WebDashboard: {state}" +
-                (module?.AntiCheat?.RecoveryReadOnly == true ? " | Anti-cheat schema 63 read-only, only schema 62 settings active" : "");
+                (module?.AntiCheat?.RecoveryReadOnly == true ? " | Anti-cheat schema 63 policy edits only, unknown settings inactive" : "");
         };
         commands.Register();
 
